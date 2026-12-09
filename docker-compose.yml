@@ -1,0 +1,80 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: omi-ai-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-omi_root_change_me}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-omi_ai}
+      MYSQL_USER: ${MYSQL_USER:-omi}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-omi_change_me}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-omi_root_change_me}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: omi-ai-redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-omi_redis_change_me}", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-omi_redis_change_me}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: omi-ai-qdrant
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+  omi-ai:
+    image: ghcr.io/joey-zhou/omi-ai:latest
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: omi-ai
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    ports:
+      - "${OMI_AI_PORT:-8080}:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-omi_ai}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-omi}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-omi_change_me}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-omi_redis_change_me}
+      OMI_QDRANT_HOST: qdrant
+      OMI_QDRANT_PORT: 6333
+      OMI_JWT_SECRET: ${OMI_JWT_SECRET:-change-me-to-a-strong-random-32-byte-secret}
+      OMI_ASR_PROVIDER: ${OMI_ASR_PROVIDER:-local-sherpa}
+      OMI_ASR_API_KEY: ${OMI_ASR_API_KEY:-}
+      OMI_LLM_PROVIDER: ${OMI_LLM_PROVIDER:-openai-compatible}
+      OMI_LLM_BASE_URL: ${OMI_LLM_BASE_URL:-https://api.openai.com/v1}
+      OMI_LLM_API_KEY: ${OMI_LLM_API_KEY:-}
+      OMI_LLM_MODEL: ${OMI_LLM_MODEL:-gpt-4o-mini}
+    volumes:
+      - ./models:/app/models:ro
+      - ./data:/app/data
+
+volumes:
+  mysql_data:
+  redis_data:
+  qdrant_data:

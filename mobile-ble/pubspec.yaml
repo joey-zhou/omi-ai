@@ -1,0 +1,24 @@
+name: omi_ai_companion
+description: Lightweight, zero-Firebase Flutter BLE companion app for omi-ai (Omi Pendant & Omi Glass).
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Core BLE, WebSocket streaming, local config, and background keep-alive packages (zero Firebase):
+  flutter_blue_plus: ^1.35.0
+  web_socket_channel: ^3.0.1
+  shared_preferences: ^2.3.3
+  flutter_foreground_task: ^8.17.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

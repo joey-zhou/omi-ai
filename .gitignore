@@ -1,0 +1,67 @@
+# Local agent instructions and plans (never commit)
+AGENTS.md
+PLAN.md
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Java / Maven
+target/
+**/target/
+*.jar
+*.war
+*.class
+.mvn/timing.properties
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# Node / Web
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.vite/
+*.local
+
+# Flutter / Dart (mobile-ble)
+.dart_tool/
+**/.dart_tool/
+.packages
+**/.packages
+.pub-cache/
+.pub/
+mobile-ble/build/
+mobile-ble/.flutter-plugins
+mobile-ble/.flutter-plugins-dependencies
+mobile-ble/android/.gradle/
+mobile-ble/android/local.properties
+mobile-ble/ios/Pods/
+mobile-ble/ios/.symlinks/
+mobile-ble/ios/Flutter/ephemeral/
+*.g.dart
+*.freezed.dart
+*.apk
+*.aab
+*.ipa
+
+# Runtime data & models
+models/
+data/
+logs/
+*.onnx
+*.bin
+*.gguf
+*.wav
+*.pcm
+*.opus
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
