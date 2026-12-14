@@ -35,6 +35,7 @@ dist/
 .pub-cache/
 .pub/
 mobile-ble/build/
+mobile-ble/android/build/
 mobile-ble/.flutter-plugins
 mobile-ble/.flutter-plugins-dependencies
 mobile-ble/android/.gradle/
@@ -48,7 +49,8 @@ mobile-ble/ios/Flutter/ephemeral/
 *.aab
 *.ipa
 
-# Runtime data & models
+# Runtime data, local verification outputs & models
+outputs/
 models/
 data/
 logs/

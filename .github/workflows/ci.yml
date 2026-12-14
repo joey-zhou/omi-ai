@@ -1,0 +1,91 @@
+name: omi-ai CI & Android APK Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  server-ci:
+    name: Backend (JDK 25 + Maven Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Run backend unit tests
+        run: mvn -f server/pom.xml test -B
+
+  mobile-android:
+    name: Mobile BLE (Android-First Analyze, Test & Release APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Verify zero-Firebase dependency rule
+        run: |
+          if grep -E "^[[:space:]]*(firebase_|cloud_firestore|google_sign_in)" mobile-ble/pubspec.yaml; then
+            echo "Firebase dependency detected in mobile-ble/pubspec.yaml"
+            exit 1
+          fi
+          if find mobile-ble -name "google-services.json" -o -name "GoogleService-Info.plist" | grep -q .; then
+            echo "Firebase config file detected under mobile-ble/"
+            exit 1
+          fi
+      - name: Analyze & test Flutter companion
+        working-directory: mobile-ble
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Build release Android APK
+        working-directory: mobile-ble
+        run: flutter build apk --release
+      - name: Prepare APK artifact with SHA256
+        run: |
+          TAG="${GITHUB_REF_NAME:-dev}"
+          cp mobile-ble/build/app/outputs/flutter-apk/app-release.apk "omi-ai-companion-${TAG}.apk"
+          sha256sum "omi-ai-companion-${TAG}.apk" > "omi-ai-companion-${TAG}.apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omi-ai-companion-android-apk
+          path: |
+            omi-ai-companion-*.apk
+            omi-ai-companion-*.apk.sha256
+      - name: Publish APK to GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            omi-ai-companion-*.apk
+            omi-ai-companion-*.apk.sha256
+
+  mobile-ios-check:
+    name: Mobile BLE (iOS Unsigned Compile Check)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Unsigned iOS build verification
+        working-directory: mobile-ble
+        run: |
+          flutter pub get
+          flutter build ios --no-codesign

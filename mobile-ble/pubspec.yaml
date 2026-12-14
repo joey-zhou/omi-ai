@@ -9,16 +9,19 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  # Core BLE, WebSocket streaming, local config, and background keep-alive packages (zero Firebase):
+  material_ui: ^1.1.0
+  # Core BLE, WebSocket streaming, local HTTP auth/sync, config, and Android keep-alive (zero Firebase):
+  # Pin flutter_blue_plus to 1.x (pure BSD-3-Clause without 2.x commercial license restrictions).
   flutter_blue_plus: ^1.35.0
   web_socket_channel: ^3.0.1
+  http: ^1.3.0
   shared_preferences: ^2.3.3
-  flutter_foreground_task: ^8.17.0
+  flutter_foreground_task: ^11.0.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: ^5.0.0
+  flutter_lints: ^6.0.0
 
 flutter:
   uses-material-design: true
