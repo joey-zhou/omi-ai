@@ -4,6 +4,7 @@ import io.github.joeyzhou.omi.audio.AudioCodecNormalizer;
 import io.github.joeyzhou.omi.audio.SpeechUtterance;
 import io.github.joeyzhou.omi.audio.SpeechUtteranceBuffer;
 import io.github.joeyzhou.omi.audio.VoiceActivityDetector;
+import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
 import io.github.joeyzhou.omi.memory.MemoryModels;
 import io.github.joeyzhou.omi.security.AuthUser;
 import java.io.ByteArrayOutputStream;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Transport-agnostic {@code /v4/listen} session state machine managing per-connection decoding,
@@ -30,6 +32,8 @@ public class OmiListenSession {
     private final AudioCodecNormalizer.SessionDecoder decoder;
     private final SpeechUtteranceBuffer utteranceBuffer;
     private final BiFunction<byte[], String, String> transcriber;
+    private final Function<byte[], SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier;
+    private final Function<float[], String> embeddingSerializer;
     private final FinalizeHandler finalizeHandler;
     private final Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink;
     private final Consumer<OmiProtocolDtos.ListenEventDto> eventSink;
@@ -57,6 +61,30 @@ public class OmiListenSession {
             FinalizeHandler finalizeHandler,
             Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
             Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
+        this(user, deviceId, source, codec, channels, language, utteranceSilenceMs, conversationTimeoutMs,
+                normalizer, vadDetector, transcriber,
+                pcm -> new SpeakerDiarizationService.SpeakerAssignment(null, "Speaker A", new float[0], 0.0),
+                vec -> null,
+                finalizeHandler, segmentSink, eventSink);
+    }
+
+    public OmiListenSession(
+            AuthUser user,
+            String deviceId,
+            String source,
+            OmiCodec codec,
+            int channels,
+            String language,
+            long utteranceSilenceMs,
+            long conversationTimeoutMs,
+            OmiAudioCodecNormalizer normalizer,
+            VoiceActivityDetector vadDetector,
+            BiFunction<byte[], String, String> transcriber,
+            Function<byte[], SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier,
+            Function<float[], String> embeddingSerializer,
+            FinalizeHandler finalizeHandler,
+            Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
+            Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
         this.user = user;
         this.deviceId = deviceId;
         this.source = source;
@@ -66,6 +94,8 @@ public class OmiListenSession {
         this.decoder = normalizer.newSessionDecoder(codec, channels);
         this.utteranceBuffer = new SpeechUtteranceBuffer(vadDetector.newSession(), utteranceSilenceMs);
         this.transcriber = transcriber;
+        this.speakerIdentifier = speakerIdentifier;
+        this.embeddingSerializer = embeddingSerializer;
         this.finalizeHandler = finalizeHandler;
         this.segmentSink = segmentSink;
         this.eventSink = eventSink;
@@ -160,23 +190,33 @@ public class OmiListenSession {
             return;
         }
         String trimmed = text.trim();
+        SpeakerDiarizationService.SpeakerAssignment assignment = speakerIdentifier.apply(utterance.pcm16kMono());
+        Long speakerId = assignment == null ? null : assignment.speakerId();
+        String speakerLabel = (assignment == null || assignment.speakerLabel() == null || assignment.speakerLabel().isBlank())
+                ? "Speaker A"
+                : assignment.speakerLabel();
+        String embeddingJson = (assignment == null || assignment.embedding() == null || assignment.embedding().length == 0)
+                ? null
+                : embeddingSerializer.apply(assignment.embedding());
+
         int seq = nextSegmentSeq++;
         MemoryModels.DraftSegment draft = new MemoryModels.DraftSegment(
                 seq,
-                0L,
-                "Speaker 0",
+                speakerId,
+                speakerLabel,
                 false,
                 trimmed,
                 utterance.startMs(),
-                utterance.endMs());
+                utterance.endMs(),
+                embeddingJson);
         activeSegments.add(draft);
         lastSpeechActivityMs = nowMs;
 
         OmiProtocolDtos.TranscriptSegmentDto dto = new OmiProtocolDtos.TranscriptSegmentDto(
                 "seg_" + seq,
                 trimmed,
-                "Speaker 0",
-                0,
+                speakerLabel,
+                speakerId == null ? 0 : speakerId.intValue(),
                 false,
                 utterance.startMs() / 1000.0,
                 utterance.endMs() / 1000.0,

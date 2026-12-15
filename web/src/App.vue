@@ -1,0 +1,1109 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import zhCN from 'ant-design-vue/es/locale/zh_CN';
+import { message } from 'ant-design-vue';
+import {
+  CameraOutlined,
+  CheckSquareOutlined,
+  ClockCircleOutlined,
+  EditOutlined,
+  LogoutOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  SoundOutlined,
+  UserOutlined
+} from '@ant-design/icons-vue';
+import type {
+  ActionItem,
+  AttachmentSummary,
+  AuthUser,
+  ConversationDetail,
+  ConversationSummary,
+  LoginResult,
+  MemoryMatch,
+  SpeakerSummary,
+  TranscriptSegment,
+  VisionFrame
+} from './api/omiApi';
+import {
+  buildAuthorizedUrl,
+  clearStoredSession,
+  fetchConversationDetail,
+  fetchWorkspaceConversations,
+  listAttachments,
+  listConversationFrames,
+  listSpeakers,
+  loadStoredSession,
+  renameSpeaker,
+  saveStoredSession,
+  searchMemories,
+  toggleActionItem
+} from './api/omiApi';
+import AskMemoryPanel from './components/AskMemoryPanel.vue';
+import LoginView from './components/LoginView.vue';
+import PdfPreviewPanel from './components/PdfPreviewPanel.vue';
+import WaveformPlayer from './components/WaveformPlayer.vue';
+
+const session = loadStoredSession();
+const token = ref(session.token);
+const currentUser = ref<AuthUser | null>(session.user);
+
+const leftTab = ref<'timeline' | 'search'>('timeline');
+const filterDate = ref('');
+const filterDevice = ref('');
+const filterKeyword = ref('');
+const loadingList = ref(false);
+const conversations = ref<ConversationSummary[]>([]);
+const devices = ref<string[]>([]);
+
+const semanticQuery = ref('');
+const searchingMemory = ref(false);
+const semanticResults = ref<MemoryMatch[]>([]);
+
+const selectedId = ref<number | null>(null);
+const loadingDetail = ref(false);
+const detail = ref<ConversationDetail | null>(null);
+const attachments = ref<AttachmentSummary[]>([]);
+const frames = ref<VisionFrame[]>([]);
+const knownSpeakers = ref<SpeakerSummary[]>([]);
+
+const waveformRef = ref<InstanceType<typeof WaveformPlayer> | null>(null);
+const currentAudioMs = ref(-1);
+
+const renameModalOpen = ref(false);
+const renameOldLabel = ref('');
+const renameNewName = ref('');
+const renameRetroactive = ref(true);
+const renaming = ref(false);
+
+const previewFrame = ref<VisionFrame | null>(null);
+
+const speakerPalette = [
+  { bg: '#e0ecff', fg: '#1d4ed8' },
+  { bg: '#dcfce7', fg: '#15803d' },
+  { bg: '#fef3c7', fg: '#b45309' },
+  { bg: '#f3e8ff', fg: '#7e22ce' },
+  { bg: '#ffe4e6', fg: '#be123c' },
+  { bg: '#cffafe', fg: '#0e7490' }
+];
+
+const distinctSpeakers = computed(() => {
+  const segs = detail.value?.segments ?? [];
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const s of segs) {
+    if (s.speakerLabel && !seen.has(s.speakerLabel)) {
+      seen.add(s.speakerLabel);
+      list.push(s.speakerLabel);
+    }
+  }
+  return list;
+});
+
+function speakerColor(label: string): { bg: string; fg: string } {
+  const idx = distinctSpeakers.value.indexOf(label);
+  if (idx >= 0) {
+    return speakerPalette[idx % speakerPalette.length];
+  }
+  let hash = 0;
+  for (let i = 0; i < label.length; i += 1) {
+    hash = (hash * 31 + label.charCodeAt(i)) >>> 0;
+  }
+  return speakerPalette[hash % speakerPalette.length];
+}
+
+const audioUrl = computed(() => {
+  if (!detail.value || !detail.value.conversation.audioPath || !token.value) {
+    return '';
+  }
+  return buildAuthorizedUrl(`/v1/conversations/${detail.value.conversation.id}/audio`, token.value);
+});
+
+const completedActionCount = computed(() => {
+  return (detail.value?.actionItems ?? []).filter((item) => item.completed).length;
+});
+
+const hasActiveFilter = computed(() => {
+  return Boolean(filterDate.value || filterDevice.value || filterKeyword.value.trim());
+});
+
+function formatDateTime(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return m > 0 ? `${m}分${s}秒` : `${s}秒`;
+}
+
+function formatMsClock(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function handleAuthFailure(err: unknown) {
+  const msg = err instanceof Error ? err.message : '请求失败';
+  if (msg.includes('登录状态已失效')) {
+    logout();
+    message.warning('登录状态已过期，请重新登录');
+    return;
+  }
+  message.error(msg);
+}
+
+function onAuthenticated(result: LoginResult) {
+  token.value = result.token;
+  currentUser.value = result.user;
+  saveStoredSession(result.token, result.user);
+  void loadWorkspace();
+}
+
+function logout() {
+  clearStoredSession();
+  token.value = '';
+  currentUser.value = null;
+  conversations.value = [];
+  detail.value = null;
+  selectedId.value = null;
+  attachments.value = [];
+  frames.value = [];
+  semanticResults.value = [];
+}
+
+async function loadTimeline(keepSelection = true) {
+  if (!token.value) return;
+  loadingList.value = true;
+  try {
+    const res = await fetchWorkspaceConversations(token.value, {
+      date: filterDate.value || undefined,
+      deviceId: filterDevice.value || undefined,
+      q: filterKeyword.value.trim() || undefined
+    });
+    conversations.value = res.conversations;
+    devices.value = res.devices;
+    if (res.conversations.length === 0) {
+      if (!keepSelection) {
+        selectedId.value = null;
+        detail.value = null;
+      }
+      return;
+    }
+    const stillPresent = selectedId.value && res.conversations.some((c) => c.id === selectedId.value);
+    if (!keepSelection || !stillPresent) {
+      await selectConversation(res.conversations[0].id);
+    }
+  } catch (err) {
+    handleAuthFailure(err);
+  } finally {
+    loadingList.value = false;
+  }
+}
+
+async function loadKnownSpeakers() {
+  if (!token.value) return;
+  try {
+    knownSpeakers.value = await listSpeakers(token.value);
+  } catch {
+    // Non-blocking speaker suggestion list
+  }
+}
+
+async function loadWorkspace() {
+  await Promise.all([loadTimeline(false), loadKnownSpeakers()]);
+}
+
+async function selectConversation(conversationId: number) {
+  if (!token.value) return;
+  selectedId.value = conversationId;
+  currentAudioMs.value = -1;
+  loadingDetail.value = true;
+  try {
+    const [convDetail, convAttachments, convFrames] = await Promise.all([
+      fetchConversationDetail(token.value, conversationId),
+      listAttachments(token.value, conversationId),
+      listConversationFrames(token.value, conversationId)
+    ]);
+    detail.value = convDetail;
+    attachments.value = convAttachments;
+    frames.value = convFrames;
+  } catch (err) {
+    handleAuthFailure(err);
+  } finally {
+    loadingDetail.value = false;
+  }
+}
+
+function resetFilters() {
+  filterDate.value = '';
+  filterDevice.value = '';
+  filterKeyword.value = '';
+  void loadTimeline(false);
+}
+
+async function runSemanticSearch() {
+  const q = semanticQuery.value.trim();
+  if (!q || !token.value) return;
+  searchingMemory.value = true;
+  try {
+    semanticResults.value = await searchMemories(token.value, q);
+  } catch (err) {
+    handleAuthFailure(err);
+  } finally {
+    searchingMemory.value = false;
+  }
+}
+
+function seekSegment(seg: TranscriptSegment) {
+  currentAudioMs.value = seg.startMs;
+  waveformRef.value?.seekToMs(seg.startMs);
+}
+
+function isSegmentPlaying(seg: TranscriptSegment): boolean {
+  if (currentAudioMs.value < 0) return false;
+  return currentAudioMs.value >= seg.startMs && currentAudioMs.value <= Math.max(seg.endMs, seg.startMs + 800);
+}
+
+function openRenameModal(label: string) {
+  renameOldLabel.value = label;
+  renameNewName.value = label.startsWith('Speaker ') ? '' : label;
+  renameRetroactive.value = true;
+  renameModalOpen.value = true;
+}
+
+async function confirmRenameSpeaker() {
+  const targetName = renameNewName.value.trim();
+  if (!targetName || !detail.value || !token.value) {
+    message.warning('请输入说话人姓名');
+    return;
+  }
+  renaming.value = true;
+  try {
+    const res = await renameSpeaker(
+      token.value,
+      detail.value.conversation.id,
+      renameOldLabel.value,
+      targetName,
+      renameRetroactive.value
+    );
+    renameModalOpen.value = false;
+    message.success(
+      `已重命名为「${res.name}」（本会话 ${res.updatedCurrentSegments} 段，历史回写 ${res.updatedHistoricalSegments} 段）`
+    );
+    await Promise.all([
+      selectConversation(detail.value.conversation.id),
+      loadTimeline(true),
+      loadKnownSpeakers()
+    ]);
+  } catch (err) {
+    handleAuthFailure(err);
+  } finally {
+    renaming.value = false;
+  }
+}
+
+function handleActionCheck(item: ActionItem, evt: { target: { checked?: boolean } }) {
+  void onToggleAction(item, Boolean(evt.target.checked));
+}
+
+async function onToggleAction(item: ActionItem, checked: boolean) {
+  if (!token.value) return;
+  const previous = item.completed;
+  item.completed = checked;
+  try {
+    await toggleActionItem(token.value, item.id, checked);
+  } catch (err) {
+    item.completed = previous;
+    handleAuthFailure(err);
+  }
+}
+
+function onAttachmentUploaded(item: AttachmentSummary) {
+  attachments.value = [item, ...attachments.value];
+}
+
+function frameImgUrl(frame: VisionFrame): string {
+  return buildAuthorizedUrl(frame.imageUrl, token.value);
+}
+
+onMounted(() => {
+  if (token.value) {
+    void loadWorkspace();
+  }
+});
+</script>
+
+<template>
+  <a-config-provider :locale="zhCN" :theme="{ token: { colorPrimary: '#1d63ed', borderRadius: 10 } }">
+    <LoginView v-if="!token" @authenticated="onAuthenticated" />
+
+    <div v-else class="omi-shell">
+      <header class="omi-topbar">
+        <div class="omi-brand">
+          <div class="omi-brand-badge">O</div>
+          <span>Omi AI 记忆工作台</span>
+          <span class="topbar-badge">私有自托管</span>
+        </div>
+
+        <div class="topbar-actions">
+          <a-button size="small" @click="loadWorkspace">
+            <template #icon><ReloadOutlined /></template>
+            刷新
+          </a-button>
+          <span class="user-pill">
+            <UserOutlined />
+            {{ currentUser?.displayName || currentUser?.username || '用户' }}
+          </span>
+          <a-button size="small" type="text" danger @click="logout">
+            <template #icon><LogoutOutlined /></template>
+            退出
+          </a-button>
+        </div>
+      </header>
+
+      <main class="omi-workspace">
+        <!-- Left Column: Timeline & Global Semantic Search -->
+        <section class="omi-col">
+          <div class="col-head">
+            <div class="omi-pill-tabs">
+              <button class="omi-pill-tab" :class="{ active: leftTab === 'timeline' }" @click="leftTab = 'timeline'">
+                对话时间轴
+              </button>
+              <button class="omi-pill-tab" :class="{ active: leftTab === 'search' }" @click="leftTab = 'search'">
+                语义搜索
+              </button>
+            </div>
+
+            <template v-if="leftTab === 'timeline'">
+              <a-input
+                v-model:value="filterKeyword"
+                size="middle"
+                allow-clear
+                placeholder="筛选标题、摘要或设备…"
+                style="margin-top: 10px"
+                @pressEnter="loadTimeline(false)"
+                @change="!filterKeyword && loadTimeline(false)"
+              >
+                <template #prefix><SearchOutlined style="color: #94a3b8" /></template>
+              </a-input>
+
+              <div class="filter-row">
+                <input
+                  v-model="filterDate"
+                  type="date"
+                  class="native-date-input"
+                  title="按日期筛选"
+                  @change="loadTimeline(false)"
+                />
+                <a-select
+                  v-model:value="filterDevice"
+                  size="small"
+                  style="flex: 1; min-width: 0"
+                  placeholder="全部设备"
+                  @change="loadTimeline(false)"
+                >
+                  <a-select-option value="">全部设备</a-select-option>
+                  <a-select-option v-for="dev in devices" :key="dev" :value="dev">{{ dev }}</a-select-option>
+                </a-select>
+                <button v-if="hasActiveFilter" class="filter-reset" @click="resetFilters">重置</button>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="semantic-bar">
+                <a-input
+                  v-model:value="semanticQuery"
+                  placeholder="输入关键词或问题检索 Qdrant…"
+                  @pressEnter="runSemanticSearch"
+                />
+                <a-button type="primary" :loading="searchingMemory" @click="runSemanticSearch">搜索</a-button>
+              </div>
+            </template>
+          </div>
+
+          <div class="omi-col-scroll">
+            <template v-if="leftTab === 'timeline'">
+              <div v-if="loadingList" class="empty-hint">正在加载对话时间轴…</div>
+              <div v-else-if="conversations.length === 0" class="empty-hint">
+                暂无匹配的录音记忆
+              </div>
+              <div
+                v-for="conv in conversations"
+                :key="conv.id"
+                class="omi-conv-card"
+                :class="{ selected: conv.id === selectedId }"
+                @click="selectConversation(conv.id)"
+              >
+                <div class="conv-title">{{ conv.title || `录音记录 #${conv.id}` }}</div>
+                <div class="conv-meta">
+                  <span>{{ formatDateTime(conv.startedAt) }}</span>
+                  <span>{{ formatDuration(conv.durationMs) }}</span>
+                </div>
+                <div v-if="conv.summary" class="conv-summary">{{ conv.summary }}</div>
+                <div class="conv-tags">
+                  <span class="mini-tag">{{ conv.deviceId || conv.source || 'omi' }}</span>
+                  <span class="mini-tag">{{ conv.language }}</span>
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
+              <div v-if="searchingMemory" class="empty-hint">正在执行 Qdrant 向量检索…</div>
+              <div v-else-if="semanticResults.length === 0" class="empty-hint">
+                输入关键词检索历史转写、会议附件与视觉记录
+              </div>
+              <div
+                v-for="item in semanticResults"
+                :key="item.pointId"
+                class="omi-conv-card"
+                :class="{ selected: item.conversationId === selectedId }"
+                @click="selectConversation(item.conversationId)"
+              >
+                <div class="conv-meta" style="margin-bottom: 6px">
+                  <span
+                    class="omi-speaker-chip"
+                    :style="{
+                      background: speakerColor(item.speakerLabel).bg,
+                      color: speakerColor(item.speakerLabel).fg
+                    }"
+                  >
+                    {{ item.speakerLabel }}
+                  </span>
+                  <span class="score-pill">匹配 {{ Math.round(item.score * 100) }}%</span>
+                </div>
+                <div class="semantic-text">{{ item.text }}</div>
+                <div class="conv-tags" style="margin-top: 6px">
+                  <span class="mini-tag">记录 #{{ item.conversationId }}</span>
+                </div>
+              </div>
+            </template>
+          </div>
+        </section>
+
+        <!-- Center Column: Waveform Player, Speaker Chips, Vision Frames, Transcript, Ask Memory -->
+        <section class="omi-col">
+          <template v-if="detail">
+            <div class="center-header">
+              <div class="center-title-wrap">
+                <h2 class="center-title">{{ detail.conversation.title || `录音记录 #${detail.conversation.id}` }}</h2>
+                <div class="center-sub">
+                  <span><ClockCircleOutlined /> {{ formatDateTime(detail.conversation.startedAt) }}</span>
+                  <span><SoundOutlined /> {{ formatDuration(detail.conversation.durationMs) }}</span>
+                  <span>设备：{{ detail.conversation.deviceId || detail.conversation.source }}</span>
+                </div>
+              </div>
+              <a-button size="small" :loading="loadingDetail" @click="selectConversation(detail.conversation.id)">
+                <template #icon><ReloadOutlined /></template>
+              </a-button>
+            </div>
+
+            <div class="center-top-stack">
+              <WaveformPlayer
+                ref="waveformRef"
+                :audio-url="audioUrl"
+                @timeupdate="(ms) => (currentAudioMs = ms)"
+              />
+
+              <div v-if="distinctSpeakers.length > 0" class="speaker-bar">
+                <span class="speaker-bar-label">说话人（点击改名）：</span>
+                <button
+                  v-for="sp in distinctSpeakers"
+                  :key="sp"
+                  class="omi-speaker-chip"
+                  :style="{ background: speakerColor(sp).bg, color: speakerColor(sp).fg }"
+                  @click="openRenameModal(sp)"
+                >
+                  {{ sp }}
+                  <EditOutlined style="font-size: 11px" />
+                </button>
+              </div>
+
+              <div v-if="frames.length > 0" class="vision-strip">
+                <div class="vision-strip-label">
+                  <CameraOutlined style="color: #0ea5e9" />
+                  <span>Omi Glass 视觉帧（{{ frames.length }}）</span>
+                </div>
+                <div class="vision-thumbs">
+                  <button
+                    v-for="frame in frames"
+                    :key="frame.id"
+                    class="vision-thumb-btn"
+                    @click="previewFrame = frame"
+                  >
+                    <img :src="frameImgUrl(frame)" :alt="frame.sceneCaption || 'Omi Glass frame'" />
+                    <span class="vision-thumb-caption">{{ frame.sceneCaption || formatDateTime(frame.capturedAt) }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="omi-col-scroll transcript-list">
+              <div v-if="detail.segments.length === 0" class="empty-hint">本记录暂无转写片段</div>
+              <div
+                v-for="seg in detail.segments"
+                :key="seg.id"
+                class="omi-segment-row"
+                :class="{ playing: isSegmentPlaying(seg) }"
+                @click="seekSegment(seg)"
+              >
+                <div class="seg-head">
+                  <button
+                    class="omi-speaker-chip"
+                    :style="{
+                      background: speakerColor(seg.speakerLabel).bg,
+                      color: speakerColor(seg.speakerLabel).fg
+                    }"
+                    title="点击修改说话人名称并回写历史片段"
+                    @click.stop="openRenameModal(seg.speakerLabel)"
+                  >
+                    {{ seg.speakerLabel }}
+                    <EditOutlined style="font-size: 10px" />
+                  </button>
+                  <span class="seg-time">{{ formatMsClock(seg.startMs) }} - {{ formatMsClock(seg.endMs) }}</span>
+                </div>
+                <div class="seg-text">{{ seg.text }}</div>
+              </div>
+            </div>
+          </template>
+
+          <div v-else class="center-empty">
+            <div class="center-empty-title">请从左侧选择一条对话记录</div>
+            <div class="center-empty-sub">支持点击任意字幕跳转原声波形、修改说话人声纹名称与预览会议 PDF</div>
+          </div>
+
+          <AskMemoryPanel :token="token" @open-conversation="selectConversation" />
+        </section>
+
+        <!-- Right Column: AI Summary, Action Items, Apache PDFBox + PDF.js Preview -->
+        <section class="omi-col">
+          <div class="omi-col-scroll right-stack">
+            <template v-if="detail">
+              <div class="right-card summary-card">
+                <div class="right-card-title">核心摘要</div>
+                <div class="summary-body">
+                  {{ detail.conversation.summary || '该录音暂未生成摘要' }}
+                </div>
+              </div>
+
+              <div class="right-card">
+                <div class="right-card-head">
+                  <span class="right-card-title">
+                    <CheckSquareOutlined style="color: #1d63ed" />
+                    待办清单
+                  </span>
+                  <span class="count-pill">
+                    {{ completedActionCount }} / {{ detail.actionItems.length }}
+                  </span>
+                </div>
+
+                <div v-if="detail.actionItems.length === 0" class="empty-inline">本次对话未抽取到待办事项</div>
+                <div v-else class="action-list">
+                  <div v-for="item in detail.actionItems" :key="item.id" class="action-row">
+                    <a-checkbox
+                      :checked="item.completed"
+                      @change="handleActionCheck(item, $event)"
+                    >
+                      <span :class="{ 'action-done': item.completed }">{{ item.description }}</span>
+                    </a-checkbox>
+                  </div>
+                </div>
+              </div>
+
+              <div class="right-card">
+                <PdfPreviewPanel
+                  :token="token"
+                  :conversation-id="detail.conversation.id"
+                  :attachments="attachments"
+                  @uploaded="onAttachmentUploaded"
+                />
+              </div>
+            </template>
+
+            <div v-else class="empty-hint" style="margin-top: 60px">
+              选择左侧记录后，在此查看 AI 摘要、待办清单与会议 PDF 预览
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Speaker Rename Modal -->
+      <a-modal
+        v-model:open="renameModalOpen"
+        title="认领 / 修改说话人名称"
+        ok-text="确认修改"
+        cancel-text="取消"
+        :confirm-loading="renaming"
+        @ok="confirmRenameSpeaker"
+      >
+        <div class="modal-stack">
+          <div class="modal-hint">
+            当前标签：<strong>{{ renameOldLabel }}</strong>
+          </div>
+          <a-input
+            v-model:value="renameNewName"
+            placeholder="输入真实姓名（如 张三、产品经理）"
+            @pressEnter="confirmRenameSpeaker"
+          />
+          <div v-if="knownSpeakers.length > 0" class="known-speaker-wrap">
+            <span class="known-label">已有声纹：</span>
+            <button
+              v-for="sp in knownSpeakers"
+              :key="sp.id"
+              class="known-chip"
+              @click="renameNewName = sp.name"
+            >
+              {{ sp.name }}
+            </button>
+          </div>
+          <a-checkbox v-model:checked="renameRetroactive">
+            同时根据本地声纹相似度，批量回写历史对话中的匿名片段
+          </a-checkbox>
+        </div>
+      </a-modal>
+
+      <!-- Omi Glass Frame Lightbox Modal -->
+      <a-modal
+        :open="Boolean(previewFrame)"
+        :title="previewFrame?.sceneCaption || 'Omi Glass 抓拍视觉帧'"
+        :footer="null"
+        width="640px"
+        @cancel="previewFrame = null"
+      >
+        <div v-if="previewFrame" class="frame-modal-body">
+          <img :src="frameImgUrl(previewFrame)" class="frame-modal-img" alt="Omi Glass preview" />
+          <div class="frame-modal-meta">
+            <span>设备：{{ previewFrame.deviceId }}</span>
+            <span>时间：{{ formatDateTime(previewFrame.capturedAt) }}</span>
+            <span>大小：{{ Math.max(1, Math.round(previewFrame.byteSize / 1024)) }} KB</span>
+          </div>
+        </div>
+      </a-modal>
+    </div>
+  </a-config-provider>
+</template>
+
+<style scoped>
+.topbar-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1d63ed;
+  background: #eff6ff;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #334155;
+  background: #f1f5f9;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.col-head {
+  padding: 14px 14px 12px;
+  border-bottom: 1px solid #eef2f6;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.native-date-input {
+  width: 126px;
+  height: 26px;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: #334155;
+  background: #ffffff;
+  outline: none;
+}
+
+.native-date-input:focus {
+  border-color: #1d63ed;
+}
+
+.filter-reset {
+  border: none;
+  background: transparent;
+  color: #1d63ed;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+
+.semantic-bar {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.conv-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conv-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #64748b;
+  margin-top: 4px;
+}
+
+.conv-summary {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #475569;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.conv-tags {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mini-tag {
+  font-size: 11px;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.score-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0284c7;
+  background: #e0f2fe;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.semantic-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #1e293b;
+}
+
+.center-header {
+  padding: 14px 18px 10px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #eef2f6;
+}
+
+.center-title-wrap {
+  min-width: 0;
+}
+
+.center-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.center-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.center-top-stack {
+  padding: 12px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-bottom: 1px solid #eef2f6;
+}
+
+.speaker-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.speaker-bar-label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.vision-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vision-strip-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.vision-thumbs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.vision-thumb-btn {
+  flex-shrink: 0;
+  width: 124px;
+  padding: 4px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+
+.vision-thumb-btn img {
+  width: 100%;
+  height: 62px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+
+.vision-thumb-caption {
+  font-size: 11px;
+  color: #475569;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.transcript-list {
+  padding: 12px 16px;
+}
+
+.seg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.seg-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.seg-text {
+  font-size: 14px;
+  line-height: 1.65;
+  color: #1e293b;
+}
+
+.center-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.center-empty-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.center-empty-sub {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.right-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.right-card {
+  background: #ffffff;
+  border: 1px solid #eef2f6;
+  border-radius: 14px;
+  padding: 14px;
+}
+
+.summary-card {
+  background: linear-gradient(135deg, #f7fbff, #eef5ff);
+  border-color: #dbe8fe;
+}
+
+.right-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.right-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.summary-body {
+  margin-top: 8px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: #1e293b;
+  white-space: pre-wrap;
+}
+
+.count-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1d63ed;
+  background: #eff6ff;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.action-row {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.action-done {
+  text-decoration: line-through;
+  color: #94a3b8;
+}
+
+.empty-hint {
+  text-align: center;
+  padding: 36px 14px;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.empty-inline {
+  padding: 14px 10px;
+  text-align: center;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #94a3b8;
+  font-size: 12.5px;
+}
+
+.modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 6px;
+}
+
+.modal-hint {
+  font-size: 13px;
+  color: #475569;
+}
+
+.known-speaker-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.known-label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.known-chip {
+  border: 1px solid #dbe8fe;
+  background: #f4f8ff;
+  color: #1d63ed;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.frame-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.frame-modal-img {
+  width: 100%;
+  max-height: 440px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #0f172a;
+}
+
+.frame-modal-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #64748b;
+}
+</style>

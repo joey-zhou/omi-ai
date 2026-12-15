@@ -7,6 +7,7 @@ import '../ble/omi_gatt_client.dart';
 import '../ble/virtual_omi_source.dart';
 import '../service/foreground_keepalive_service.dart';
 import '../storage/companion_settings.dart';
+import '../sync/omi_api_client.dart';
 import '../sync/ws_audio_relay.dart';
 import 'ask_memory_tab.dart';
 import 'conversation_detail_page.dart';
@@ -25,6 +26,7 @@ class OmiAppShell extends StatefulWidget {
 class _OmiAppShellState extends State<OmiAppShell> {
   final OmiGattClient _bleClient = OmiGattClient();
   final VirtualOmiSource _virtualSource = VirtualOmiSource();
+  final OmiApiClient _apiClient = OmiApiClient();
   final WsAudioRelay _relay = WsAudioRelay();
   final ForegroundKeepAliveService _keepAlive = ForegroundKeepAliveService();
 
@@ -79,6 +81,7 @@ class _OmiAppShellState extends State<OmiAppShell> {
       }
     }));
     _subs.add(_bleClient.audioFrames.listen(_relay.sendAudioFrame));
+    _subs.add(_bleClient.photoFrames.listen(_uploadCapturedPhoto));
     _subs.add(_virtualSource.audioFrames.listen(_relay.sendAudioFrame));
     _subs.add(_relay.connectionState.listen((RelayConnectionState state) {
       if (mounted) {
@@ -118,6 +121,23 @@ class _OmiAppShellState extends State<OmiAppShell> {
       setState(() {
         _lastEventText = '音频通道已就绪，开始实时转写';
       });
+    }
+  }
+
+  Future<void> _uploadCapturedPhoto(List<int> jpegBytes) async {
+    if (!_settings.isAuthenticated || jpegBytes.isEmpty) {
+      return;
+    }
+    try {
+      await _apiClient.uploadVisionFrame(
+        serverUrl: _settings.serverUrl,
+        jwtToken: _settings.jwtToken,
+        deviceId: _bleClient.connectedDeviceId ?? 'omi-glass',
+        jpegBytes: jpegBytes,
+        conversationId: _lastCreatedConversationId,
+      );
+    } catch (_) {
+      // Vision upload failures must never disrupt live audio streaming.
     }
   }
 
@@ -247,6 +267,7 @@ class _OmiAppShellState extends State<OmiAppShell> {
     }
     unawaited(_bleClient.dispose());
     unawaited(_virtualSource.dispose());
+    _apiClient.close();
     unawaited(_relay.dispose());
     unawaited(_keepAlive.stop());
     super.dispose();

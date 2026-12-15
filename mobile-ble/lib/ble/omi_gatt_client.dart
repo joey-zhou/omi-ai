@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import 'omi_ble_protocol.dart';
+import 'omi_photo_reassembler.dart';
 
 enum BleConnectionPhase {
   idle,
@@ -36,18 +37,23 @@ class OmiGattClient {
       StreamController<BleConnectionPhase>.broadcast();
   final StreamController<Uint8List> _audioFrameController =
       StreamController<Uint8List>.broadcast();
+  final StreamController<Uint8List> _photoFrameController =
+      StreamController<Uint8List>.broadcast();
   final StreamController<int> _batteryController =
       StreamController<int>.broadcast();
 
   final Map<String, DiscoveredOmiDevice> _discovered = <String, DiscoveredOmiDevice>{};
   final OmiBlePacketAssembler _assembler = OmiBlePacketAssembler();
+  final OmiPhotoReassembler _photoReassembler = OmiPhotoReassembler();
 
   StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<BluetoothConnectionState>? _connStateSub;
   StreamSubscription<List<int>>? _audioCharSub;
+  StreamSubscription<List<int>>? _photoCharSub;
   StreamSubscription<List<int>>? _batteryCharSub;
 
   BluetoothDevice? _connectedDevice;
+  BluetoothCharacteristic? _photoControlChar;
   OmiBleCodec _activeCodec = OmiBleCodec.opus;
   int? _batteryLevel;
   BleConnectionPhase _phase = BleConnectionPhase.idle;
@@ -55,7 +61,9 @@ class OmiGattClient {
   Stream<List<DiscoveredOmiDevice>> get discoveredDevices => _scanController.stream;
   Stream<BleConnectionPhase> get connectionPhase => _phaseController.stream;
   Stream<Uint8List> get audioFrames => _audioFrameController.stream;
+  Stream<Uint8List> get photoFrames => _photoFrameController.stream;
   Stream<int> get batteryLevels => _batteryController.stream;
+  bool get supportsPhotoCapture => _photoControlChar != null;
 
   BleConnectionPhase get currentPhase => _phase;
   OmiBleCodec get activeCodec => _activeCodec;
@@ -132,6 +140,8 @@ class OmiGattClient {
     final List<BluetoothService> services = await device.discoverServices();
     BluetoothCharacteristic? audioStreamChar;
     BluetoothCharacteristic? codecChar;
+    BluetoothCharacteristic? photoStreamChar;
+    BluetoothCharacteristic? photoControlChar;
     BluetoothCharacteristic? batteryChar;
 
     for (final BluetoothService service in services) {
@@ -143,6 +153,10 @@ class OmiGattClient {
             audioStreamChar = c;
           } else if (charUuid == OmiBleProtocol.audioCodecCharUuid) {
             codecChar = c;
+          } else if (charUuid == OmiBleProtocol.photoStreamCharUuid) {
+            photoStreamChar = c;
+          } else if (charUuid == OmiBleProtocol.photoControlCharUuid) {
+            photoControlChar = c;
           }
         }
       } else if (serviceUuid == OmiBleProtocol.batteryServiceUuid) {
@@ -175,6 +189,18 @@ class OmiGattClient {
       await _bindBattery(batteryChar);
     }
 
+    _photoControlChar = photoControlChar;
+    _photoReassembler.reset();
+    if (photoStreamChar != null) {
+      await photoStreamChar.setNotifyValue(true);
+      _photoCharSub = photoStreamChar.onValueReceived.listen((List<int> chunk) {
+        final Uint8List? jpeg = _photoReassembler.acceptChunk(chunk);
+        if (jpeg != null && !_photoFrameController.isClosed) {
+          _photoFrameController.add(jpeg);
+        }
+      });
+    }
+
     await audioStreamChar.setNotifyValue(true);
     _audioCharSub = audioStreamChar.onValueReceived.listen((List<int> packet) {
       final Uint8List? frame = _assembler.acceptNotification(packet);
@@ -187,14 +213,30 @@ class OmiGattClient {
     return _activeCodec;
   }
 
+  /// Configures Omi Glass snapshot interval via characteristic 19b10006 (uint8 seconds; 0 disables).
+  Future<void> setPhotoIntervalSeconds(int seconds) async {
+    final BluetoothCharacteristic? control = _photoControlChar;
+    if (control == null) {
+      return;
+    }
+    await control.write(
+      OmiPhotoReassembler.encodeSnapshotInterval(seconds),
+      withoutResponse: false,
+    );
+  }
+
   Future<void> disconnect() async {
     _flushTrailingFrame();
+    _photoReassembler.reset();
     await _audioCharSub?.cancel();
+    await _photoCharSub?.cancel();
     await _batteryCharSub?.cancel();
     await _connStateSub?.cancel();
     _audioCharSub = null;
+    _photoCharSub = null;
     _batteryCharSub = null;
     _connStateSub = null;
+    _photoControlChar = null;
 
     final BluetoothDevice? current = _connectedDevice;
     _connectedDevice = null;
@@ -214,6 +256,7 @@ class OmiGattClient {
     await _scanController.close();
     await _phaseController.close();
     await _audioFrameController.close();
+    await _photoFrameController.close();
     await _batteryController.close();
   }
 

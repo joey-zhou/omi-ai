@@ -469,6 +469,36 @@ class OmiApiClient {
     return response.statusCode >= 200 && response.statusCode < 300;
   }
 
+  Future<bool> uploadVisionFrame({
+    required String serverUrl,
+    required String jwtToken,
+    required String deviceId,
+    required List<int> jpegBytes,
+    int? conversationId,
+    String? caption,
+  }) async {
+    final Uri base = OmiEndpointResolver.toHttpBaseUri(serverUrl);
+    final Uri uri = base.replace(path: '${base.path}/v1/vision/frames');
+    final Map<String, Object> body = <String, Object>{
+      'device_id': deviceId,
+      'captured_at_ms': DateTime.now().millisecondsSinceEpoch,
+      'image_base64': base64Encode(jpegBytes),
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (caption != null && caption.isNotEmpty) 'caption': caption,
+    };
+    final http.Response response = await _http
+        .post(
+          uri,
+          headers: <String, String>{
+            'Content-Type': 'application/json',
+            ..._authHeaders(jwtToken),
+          },
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 20));
+    return response.statusCode >= 200 && response.statusCode < 300;
+  }
+
   void close() {
     _http.close();
   }

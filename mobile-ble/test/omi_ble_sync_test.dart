@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi_ai_companion/ble/omi_ble_protocol.dart';
+import 'package:omi_ai_companion/ble/omi_photo_reassembler.dart';
 import 'package:omi_ai_companion/ble/virtual_omi_source.dart';
 import 'package:omi_ai_companion/sync/audio_ring_buffer.dart';
 import 'package:omi_ai_companion/sync/omi_api_client.dart';
@@ -88,6 +89,30 @@ void main() {
       expect(wsUri.path, '/v4/listen');
       expect(wsUri.queryParameters['codec'], 'opus');
       expect(wsUri.queryParameters['token'], 'jwt-abc');
+    });
+
+    test('reassembles Omi Glass JPEG fragments with 2-byte sequence and 0xFF 0xFF EOF', () {
+      expect(OmiPhotoReassembler.encodeSnapshotInterval(5), orderedEquals(<int>[0x05]));
+      expect(OmiPhotoReassembler.encodeSnapshotInterval(0), orderedEquals(<int>[0x00]));
+      expect(() => OmiPhotoReassembler.encodeSnapshotInterval(256), throwsRangeError);
+
+      final OmiPhotoReassembler reassembler = OmiPhotoReassembler();
+      // Valid 2-chunk JPEG starting with SOI (0xFF 0xD8) and ending with EOI (0xFF 0xD9).
+      expect(reassembler.acceptChunk(<int>[0x00, 0x00, 0xFF, 0xD8, 0xFF, 0xE0]), isNull);
+      expect(reassembler.acceptChunk(<int>[0x01, 0x00, 0x01, 0x02, 0xFF, 0xD9]), isNull);
+      final Uint8List? frame1 = reassembler.acceptChunk(<int>[0xFF, 0xFF]);
+      expect(frame1, orderedEquals(<int>[0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0xFF, 0xD9]));
+
+      // Missing packet seq=1 corrupts frame2; EOF must return null instead of broken JPEG.
+      expect(reassembler.acceptChunk(<int>[0x00, 0x00, 0xFF, 0xD8, 0xAA]), isNull);
+      expect(reassembler.acceptChunk(<int>[0x02, 0x00, 0xBB, 0xFF, 0xD9]), isNull);
+      expect(reassembler.acceptChunk(<int>[0xFF, 0xFF]), isNull);
+
+      // Recovery on new seq=0 even if previous frame never received 0xFF 0xFF EOF.
+      expect(reassembler.acceptChunk(<int>[0x00, 0x00, 0xFF, 0xD8, 0x11]), isNull);
+      expect(reassembler.acceptChunk(<int>[0x00, 0x00, 0xFF, 0xD8, 0x22, 0xFF, 0xD9]), isNull);
+      final Uint8List? recovered = reassembler.acceptChunk(<int>[0xFF, 0xFF]);
+      expect(recovered, orderedEquals(<int>[0xFF, 0xD8, 0x22, 0xFF, 0xD9]));
     });
   });
 }

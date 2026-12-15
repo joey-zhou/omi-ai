@@ -45,7 +45,19 @@ public final class MemoryModels {
             boolean isUser,
             String text,
             long startMs,
-            long endMs) {
+            long endMs,
+            String embeddingJson) {
+
+        public DraftSegment(
+                int seqNo,
+                Long speakerId,
+                String speakerLabel,
+                boolean isUser,
+                String text,
+                long startMs,
+                long endMs) {
+            this(seqNo, speakerId, speakerLabel, isUser, text, startMs, endMs, null);
+        }
     }
 
     public record ActionItem(

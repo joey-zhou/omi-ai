@@ -97,6 +97,24 @@ public class QdrantVectorClient {
                 .toBodilessEntity();
     }
 
+    /**
+     * Patches payload metadata (such as renamed speaker labels) on existing Qdrant points in place.
+     */
+    public void updatePayload(List<String> pointIds, Map<String, Object> payload) {
+        if (pointIds == null || pointIds.isEmpty() || payload == null || payload.isEmpty()) {
+            return;
+        }
+        Map<String, Object> body = Map.of(
+                "payload", payload,
+                "points", pointIds);
+        restClient.post()
+                .uri("/collections/{name}/points/payload?wait=true", collection)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
     public List<MemoryModels.MemoryMatch> search(long userId, float[] queryVector, int limit) {
         if (queryVector == null || queryVector.length == 0) {
             return List.of();

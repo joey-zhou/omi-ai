@@ -1,0 +1,215 @@
+package io.github.joeyzhou.omi.workspace;
+
+import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
+import io.github.joeyzhou.omi.memory.MemoryModels;
+import io.github.joeyzhou.omi.memory.MemoryRepository;
+import io.github.joeyzhou.omi.security.AuthContext;
+import io.github.joeyzhou.omi.security.AuthUser;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * Three-column workspace REST endpoints: filtered timeline, HTTP Range WAV streaming for WaveSurfer,
+ * speaker voiceprint rename/retroactive relabeling, action-item toggling, and Apache PDFBox attachments.
+ */
+@RestController
+@RequestMapping("/v1")
+public class WorkspaceController {
+
+    private final MemoryRepository memoryRepository;
+    private final SpeakerDiarizationService diarizationService;
+    private final PdfAttachmentService pdfAttachmentService;
+
+    public WorkspaceController(
+            MemoryRepository memoryRepository,
+            SpeakerDiarizationService diarizationService,
+            PdfAttachmentService pdfAttachmentService) {
+        this.memoryRepository = memoryRepository;
+        this.diarizationService = diarizationService;
+        this.pdfAttachmentService = pdfAttachmentService;
+    }
+
+    @GetMapping("/workspace/conversations")
+    public WorkspaceTimelineResponse listFilteredConversations(
+            @RequestParam(required = false) String date,
+            @RequestParam(name = "device_id", required = false) String deviceId,
+            @RequestParam(name = "q", required = false) String keyword,
+            @RequestParam(defaultValue = "40") int limit,
+            @RequestParam(defaultValue = "0") int offset) {
+        AuthUser user = AuthContext.requireUser();
+        List<MemoryModels.ConversationSummary> items = memoryRepository.listConversationsFiltered(
+                user.userId(), date, deviceId, keyword, limit, offset);
+        List<String> devices = memoryRepository.listDistinctDevices(user.userId());
+        return new WorkspaceTimelineResponse(items, devices);
+    }
+
+    @GetMapping("/conversations/{id}/audio")
+    public ResponseEntity<Resource> streamConversationAudio(
+            @PathVariable long id,
+            @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader) throws IOException {
+        AuthUser user = AuthContext.requireUser();
+        MemoryModels.ConversationDetail detail = memoryRepository.findConversationDetail(user.userId(), id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
+        String audioPath = detail.conversation().audioPath();
+        if (audioPath == null || audioPath.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio recording unavailable");
+        }
+        Path filePath = Path.of(audioPath);
+        if (!Files.isRegularFile(filePath)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio file missing on disk");
+        }
+
+        long fileLength = Files.size(filePath);
+        MediaType wavMediaType = MediaType.parseMediaType("audio/wav");
+        if (rangeHeader == null || rangeHeader.isBlank()) {
+            return ResponseEntity.ok()
+                    .contentType(wavMediaType)
+                    .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                    .contentLength(fileLength)
+                    .body(new FileSystemResource(filePath));
+        }
+
+        List<HttpRange> ranges = HttpRange.parseRanges(rangeHeader);
+        if (ranges.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    .header(HttpHeaders.CONTENT_RANGE, "bytes */" + fileLength)
+                    .build();
+        }
+        HttpRange range = ranges.getFirst();
+        long start = range.getRangeStart(fileLength);
+        long end = range.getRangeEnd(fileLength);
+        int sliceLength = (int) (end - start + 1);
+        byte[] slice = new byte[sliceLength];
+        try (RandomAccessFile raf = new RandomAccessFile(filePath.toFile(), "r")) {
+            raf.seek(start);
+            raf.readFully(slice);
+        }
+        return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
+                .contentType(wavMediaType)
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + fileLength)
+                .contentLength(sliceLength)
+                .body(new ByteArrayResource(slice));
+    }
+
+    @PatchMapping("/action-items/{id}")
+    public MemoryModels.ActionItem updateActionItem(
+            @PathVariable long id,
+            @RequestBody ActionItemUpdateRequest request) {
+        AuthUser user = AuthContext.requireUser();
+        return memoryRepository.updateActionItemCompleted(user.userId(), id, request.completed())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Action item not found"));
+    }
+
+    @GetMapping("/speakers")
+    public List<SpeakerDiarizationService.SpeakerSummary> listSpeakers() {
+        AuthUser user = AuthContext.requireUser();
+        return diarizationService.listKnownSpeakers(user.userId());
+    }
+
+    @PostMapping("/conversations/{id}/speakers/rename")
+    public SpeakerDiarizationService.RenameResult renameSpeaker(
+            @PathVariable long id,
+            @Valid @RequestBody SpeakerRenameRequest request) {
+        AuthUser user = AuthContext.requireUser();
+        boolean retroactive = request.applyRetroactively() == null || request.applyRetroactively();
+        return diarizationService.renameSpeaker(
+                user.userId(), id, request.oldLabel(), request.newName(), retroactive);
+    }
+
+    @PostMapping(value = "/conversations/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AttachmentSummaryDto uploadAttachment(
+            @PathVariable long id,
+            @RequestPart("file") MultipartFile file) throws IOException {
+        AuthUser user = AuthContext.requireUser();
+        AttachmentRepository.AttachmentRecord saved = pdfAttachmentService.uploadPdf(
+                user.userId(), id, file.getOriginalFilename(), file.getBytes());
+        return AttachmentSummaryDto.from(saved);
+    }
+
+    @GetMapping("/conversations/{id}/attachments")
+    public List<AttachmentSummaryDto> listAttachments(@PathVariable long id) {
+        AuthUser user = AuthContext.requireUser();
+        return pdfAttachmentService.listAttachments(user.userId(), id).stream()
+                .map(AttachmentSummaryDto::from)
+                .toList();
+    }
+
+    @GetMapping("/attachments/{id}/file")
+    public ResponseEntity<Resource> downloadAttachment(@PathVariable long id) {
+        AuthUser user = AuthContext.requireUser();
+        AttachmentRepository.AttachmentRecord record = pdfAttachmentService.findAttachment(user.userId(), id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Attachment not found"));
+        Path filePath = Path.of(record.storagePath());
+        if (!Files.isRegularFile(filePath)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Attachment file missing");
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(record.fileName()).build().toString())
+                .body(new FileSystemResource(filePath));
+    }
+
+    public record WorkspaceTimelineResponse(
+            List<MemoryModels.ConversationSummary> conversations,
+            List<String> devices) {
+    }
+
+    public record ActionItemUpdateRequest(boolean completed) {
+    }
+
+    public record SpeakerRenameRequest(
+            @NotBlank String oldLabel,
+            @NotBlank String newName,
+            Boolean applyRetroactively) {
+    }
+
+    public record AttachmentSummaryDto(
+            long id,
+            long conversationId,
+            String fileName,
+            long fileSize,
+            int pageCount,
+            String previewText,
+            String fileUrl) {
+
+        static AttachmentSummaryDto from(AttachmentRepository.AttachmentRecord r) {
+            String text = r.extractedText() == null ? "" : r.extractedText();
+            String preview = text.length() > 300 ? text.substring(0, 300) + "..." : text;
+            return new AttachmentSummaryDto(
+                    r.id(),
+                    r.conversationId(),
+                    r.fileName(),
+                    r.fileSize(),
+                    r.pageCount(),
+                    preview,
+                    "/v1/attachments/" + r.id() + "/file");
+        }
+    }
+}

@@ -2,6 +2,8 @@ package io.github.joeyzhou.omi.adapter.omi;
 
 import io.github.joeyzhou.omi.audio.AsrRouter;
 import io.github.joeyzhou.omi.audio.VoiceActivityDetector;
+import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
+import io.github.joeyzhou.omi.audio.speaker.SpeakerProfileRepository;
 import io.github.joeyzhou.omi.config.OmiProperties;
 import io.github.joeyzhou.omi.memory.ConversationLifecycleService;
 import io.github.joeyzhou.omi.security.AuthUser;
@@ -39,6 +41,8 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
     private final OmiAudioCodecNormalizer codecNormalizer;
     private final VoiceActivityDetector vadDetector;
     private final AsrRouter asrRouter;
+    private final SpeakerDiarizationService diarizationService;
+    private final SpeakerProfileRepository speakerProfileRepository;
     private final ConversationLifecycleService lifecycleService;
     private final OmiProperties properties;
     private final ObjectMapper objectMapper;
@@ -50,12 +54,16 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
             OmiAudioCodecNormalizer codecNormalizer,
             VoiceActivityDetector vadDetector,
             AsrRouter asrRouter,
+            SpeakerDiarizationService diarizationService,
+            SpeakerProfileRepository speakerProfileRepository,
             ConversationLifecycleService lifecycleService,
             OmiProperties properties,
             ObjectMapper objectMapper) {
         this.codecNormalizer = codecNormalizer;
         this.vadDetector = vadDetector;
         this.asrRouter = asrRouter;
+        this.diarizationService = diarizationService;
+        this.speakerProfileRepository = speakerProfileRepository;
         this.lifecycleService = lifecycleService;
         this.properties = properties;
         this.objectMapper = objectMapper;
@@ -94,6 +102,9 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
         WebSocketSession safeSession = new ConcurrentWebSocketSessionDecorator(
                 rawSession, SEND_TIME_LIMIT_MS, SEND_BUFFER_LIMIT_BYTES);
 
+        SpeakerDiarizationService.DiarizationSession speakerSession =
+                diarizationService.newSession(user.userId());
+
         OmiListenSession listenSession = new OmiListenSession(
                 user,
                 deviceId,
@@ -106,6 +117,8 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
                 codecNormalizer,
                 vadDetector,
                 asrRouter::transcribe,
+                speakerSession::assignFromAudio,
+                speakerProfileRepository::serializeEmbedding,
                 snapshot -> lifecycleService.finalizeConversation(
                         snapshot.userId(),
                         snapshot.deviceId(),

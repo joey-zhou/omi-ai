@@ -79,6 +79,18 @@ services:
       - ./models:/app/models:ro
       - ./data:/app/data
 
+  omi-ai-web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: omi-ai-web
+    restart: unless-stopped
+    depends_on:
+      omi-ai:
+        condition: service_healthy
+    ports:
+      - "${OMI_WEB_PORT:-3000}:80"
+
 volumes:
   mysql_data:
   redis_data:

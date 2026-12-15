@@ -108,6 +108,7 @@ public class OmiProperties {
     public static class Storage {
         private String audioDir = "./data/audio";
         private String visionDir = "./data/vision";
+        private String attachmentDir = "./data/attachments";
 
         public String getAudioDir() {
             return audioDir;
@@ -123,6 +124,14 @@ public class OmiProperties {
 
         public void setVisionDir(String visionDir) {
             this.visionDir = visionDir;
+        }
+
+        public String getAttachmentDir() {
+            return attachmentDir;
+        }
+
+        public void setAttachmentDir(String attachmentDir) {
+            this.attachmentDir = attachmentDir;
         }
     }
 
@@ -169,6 +178,10 @@ public class OmiProperties {
         private int inferenceThreads = 2;
         private int inferenceQueueCapacity = 64;
         private String sileroVadModelPath = "./models/silero_vad.onnx";
+        private String speakerModelPath = "./models/eres2netv2_clean.onnx";
+        private double speakerMatchThreshold = 0.65;
+        private double speakerClusterThreshold = 0.58;
+        private int speakerAsnormTopk = 20;
         private float vadSpeechThreshold = 0.5f;
         private float vadEnergyThreshold = 0.015f;
         private long utteranceSilenceMs = 800L;
@@ -196,6 +209,38 @@ public class OmiProperties {
 
         public void setSileroVadModelPath(String sileroVadModelPath) {
             this.sileroVadModelPath = sileroVadModelPath;
+        }
+
+        public String getSpeakerModelPath() {
+            return speakerModelPath;
+        }
+
+        public void setSpeakerModelPath(String speakerModelPath) {
+            this.speakerModelPath = speakerModelPath;
+        }
+
+        public double getSpeakerMatchThreshold() {
+            return speakerMatchThreshold;
+        }
+
+        public void setSpeakerMatchThreshold(double speakerMatchThreshold) {
+            this.speakerMatchThreshold = speakerMatchThreshold;
+        }
+
+        public double getSpeakerClusterThreshold() {
+            return speakerClusterThreshold;
+        }
+
+        public void setSpeakerClusterThreshold(double speakerClusterThreshold) {
+            this.speakerClusterThreshold = speakerClusterThreshold;
+        }
+
+        public int getSpeakerAsnormTopk() {
+            return speakerAsnormTopk;
+        }
+
+        public void setSpeakerAsnormTopk(int speakerAsnormTopk) {
+            this.speakerAsnormTopk = speakerAsnormTopk;
         }
 
         public float getVadSpeechThreshold() {

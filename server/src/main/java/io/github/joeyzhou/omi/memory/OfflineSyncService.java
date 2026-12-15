@@ -7,6 +7,8 @@ import io.github.joeyzhou.omi.audio.AudioStorageService;
 import io.github.joeyzhou.omi.audio.SpeechUtterance;
 import io.github.joeyzhou.omi.audio.SpeechUtteranceBuffer;
 import io.github.joeyzhou.omi.audio.VoiceActivityDetector;
+import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
+import io.github.joeyzhou.omi.audio.speaker.SpeakerProfileRepository;
 import io.github.joeyzhou.omi.config.OmiProperties;
 import java.time.Clock;
 import java.time.Instant;
@@ -37,6 +39,8 @@ public class OfflineSyncService {
     private final CodecIdResolver codecIdResolver;
     private final VoiceActivityDetector vadDetector;
     private final AsrRouter asrRouter;
+    private final SpeakerDiarizationService diarizationService;
+    private final SpeakerProfileRepository speakerProfileRepository;
     private final ConversationLifecycleService lifecycleService;
     private final OmiProperties properties;
     private final Clock clock;
@@ -50,10 +54,13 @@ public class OfflineSyncService {
             CodecIdResolver codecIdResolver,
             VoiceActivityDetector vadDetector,
             AsrRouter asrRouter,
+            SpeakerDiarizationService diarizationService,
+            SpeakerProfileRepository speakerProfileRepository,
             ConversationLifecycleService lifecycleService,
             OmiProperties properties) {
         this(jobStore, leaseStore, audioStorage, codecNormalizer, codecIdResolver,
-                vadDetector, asrRouter, lifecycleService, properties, Clock.systemUTC());
+                vadDetector, asrRouter, diarizationService, speakerProfileRepository,
+                lifecycleService, properties, Clock.systemUTC());
     }
 
     public OfflineSyncService(
@@ -67,6 +74,23 @@ public class OfflineSyncService {
             ConversationLifecycleService lifecycleService,
             OmiProperties properties,
             Clock clock) {
+        this(jobStore, leaseStore, audioStorage, codecNormalizer, codecIdResolver,
+                vadDetector, asrRouter, null, null, lifecycleService, properties, clock);
+    }
+
+    public OfflineSyncService(
+            SyncJobStore jobStore,
+            SyncLeaseStore leaseStore,
+            AudioStorageService audioStorage,
+            AudioCodecNormalizer codecNormalizer,
+            CodecIdResolver codecIdResolver,
+            VoiceActivityDetector vadDetector,
+            AsrRouter asrRouter,
+            SpeakerDiarizationService diarizationService,
+            SpeakerProfileRepository speakerProfileRepository,
+            ConversationLifecycleService lifecycleService,
+            OmiProperties properties,
+            Clock clock) {
         this.jobStore = jobStore;
         this.leaseStore = leaseStore;
         this.audioStorage = audioStorage;
@@ -74,6 +98,8 @@ public class OfflineSyncService {
         this.codecIdResolver = codecIdResolver;
         this.vadDetector = vadDetector;
         this.asrRouter = asrRouter;
+        this.diarizationService = diarizationService;
+        this.speakerProfileRepository = speakerProfileRepository;
         this.lifecycleService = lifecycleService;
         this.properties = properties;
         this.clock = clock;
@@ -147,7 +173,7 @@ public class OfflineSyncService {
             byte[] rawBytes = audioStorage.readRawBytes(latest.audioPath());
             AudioCodecKind codecKind = codecIdResolver.resolve(latest.codecId(), latest.sampleRate());
             byte[] pcm16k = codecNormalizer.normalize(codecKind, rawBytes);
-            List<MemoryModels.DraftSegment> segments = transcribeOfflinePcm(pcm16k, latest.language());
+            List<MemoryModels.DraftSegment> segments = transcribeOfflinePcm(latest.userId(), pcm16k, latest.language());
 
             leaseStore.renew(leaseKey, ownerToken, leaseMs);
             jobStore.markTransition(
@@ -198,7 +224,7 @@ public class OfflineSyncService {
         return processed;
     }
 
-    private List<MemoryModels.DraftSegment> transcribeOfflinePcm(byte[] pcm16k, String language) {
+    private List<MemoryModels.DraftSegment> transcribeOfflinePcm(long userId, byte[] pcm16k, String language) {
         SpeechUtteranceBuffer buffer = new SpeechUtteranceBuffer(
                 vadDetector.newSession(),
                 properties.getAudio().getUtteranceSilenceMs());
@@ -212,19 +238,35 @@ public class OfflineSyncService {
             utterances.add(new SpeechUtterance(pcm16k, 0L, totalMs));
         }
 
+        SpeakerDiarizationService.DiarizationSession speakerSession =
+                diarizationService == null ? null : diarizationService.newSession(userId);
+
         List<MemoryModels.DraftSegment> segments = new ArrayList<>();
         int seq = 0;
         for (SpeechUtterance utterance : utterances) {
             String text = asrRouter.transcribe(utterance.pcm16kMono(), language);
             if (text != null && !text.isBlank()) {
+                Long speakerId = null;
+                String speakerLabel = "Speaker A";
+                String embeddingJson = null;
+                if (speakerSession != null) {
+                    SpeakerDiarizationService.SpeakerAssignment assigned =
+                            speakerSession.assignFromAudio(utterance.pcm16kMono());
+                    speakerId = assigned.speakerId();
+                    speakerLabel = assigned.speakerLabel();
+                    if (speakerProfileRepository != null && assigned.embedding().length > 0) {
+                        embeddingJson = speakerProfileRepository.serializeEmbedding(assigned.embedding());
+                    }
+                }
                 segments.add(new MemoryModels.DraftSegment(
                         seq++,
-                        0L,
-                        "Speaker 0",
+                        speakerId,
+                        speakerLabel,
                         false,
                         text.trim(),
                         utterance.startMs(),
-                        utterance.endMs()));
+                        utterance.endMs(),
+                        embeddingJson));
             }
         }
         return segments;

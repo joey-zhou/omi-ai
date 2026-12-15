@@ -57,6 +57,7 @@ omi:
   storage:
     audio-dir: ${OMI_AUDIO_DIR:./data/audio}
     vision-dir: ${OMI_VISION_DIR:./data/vision}
+    attachment-dir: ${OMI_ATTACHMENT_DIR:./data/attachments}
   qdrant:
     host: ${OMI_QDRANT_HOST:localhost}
     port: ${OMI_QDRANT_PORT:6333}
@@ -66,6 +67,10 @@ omi:
     inference-threads: ${OMI_INFERENCE_THREADS:2}
     inference-queue-capacity: ${OMI_INFERENCE_QUEUE_CAPACITY:64}
     silero-vad-model-path: ${OMI_SILERO_VAD_MODEL_PATH:./models/silero_vad.onnx}
+    speaker-model-path: ${OMI_SPEAKER_MODEL_PATH:./models/eres2netv2_clean.onnx}
+    speaker-match-threshold: ${OMI_SPEAKER_MATCH_THRESHOLD:0.65}
+    speaker-cluster-threshold: ${OMI_SPEAKER_CLUSTER_THRESHOLD:0.58}
+    speaker-asnorm-topk: ${OMI_SPEAKER_ASNORM_TOPK:20}
     vad-speech-threshold: ${OMI_VAD_SPEECH_THRESHOLD:0.5}
     vad-energy-threshold: ${OMI_VAD_ENERGY_THRESHOLD:0.015}
     utterance-silence-ms: ${OMI_UTTERANCE_SILENCE_MS:800}

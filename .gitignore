@@ -61,6 +61,11 @@ logs/
 *.pcm
 *.opus
 
+# Python
+__pycache__/
+**/__pycache__/
+*.pyc
+
 # IDE & OS
 .idea/
 *.iml

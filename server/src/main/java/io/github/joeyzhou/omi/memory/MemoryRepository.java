@@ -92,8 +92,8 @@ public class MemoryRepository {
                 PreparedStatement ps = connection.prepareStatement(
                         """
                         INSERT INTO omi_transcript_segment
-                            (conversation_id, user_id, seq_no, speaker_id, speaker_label, is_user, text, start_ms, end_ms)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (conversation_id, user_id, seq_no, speaker_id, speaker_label, is_user, text, start_ms, end_ms, embedding_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         Statement.RETURN_GENERATED_KEYS);
                 ps.setLong(1, conversationId);
@@ -109,6 +109,7 @@ public class MemoryRepository {
                 ps.setString(7, draft.text());
                 ps.setLong(8, draft.startMs());
                 ps.setLong(9, draft.endMs());
+                ps.setString(10, draft.embeddingJson());
                 return ps;
             }, keyHolder);
             long id = keyHolder.getKey() == null ? 0L : keyHolder.getKey().longValue();
@@ -140,19 +141,73 @@ public class MemoryRepository {
     }
 
     public List<MemoryModels.ConversationSummary> listConversations(long userId, int limit, int offset) {
-        return jdbcTemplate.query(
+        return listConversationsFiltered(userId, null, null, null, limit, offset);
+    }
+
+    public List<MemoryModels.ConversationSummary> listConversationsFiltered(
+            long userId,
+            String dateIso,
+            String deviceId,
+            String keyword,
+            int limit,
+            int offset) {
+        StringBuilder sql = new StringBuilder(
                 """
                 SELECT id, user_id, device_id, source, language, title, summary, status,
                        audio_path, duration_ms, started_at, ended_at
                 FROM omi_conversation
                 WHERE user_id = ?
-                ORDER BY started_at DESC, id DESC
-                LIMIT ? OFFSET ?
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(userId);
+        if (dateIso != null && !dateIso.isBlank()) {
+            sql.append(" AND DATE(started_at) = ?");
+            params.add(dateIso.trim());
+        }
+        if (deviceId != null && !deviceId.isBlank()) {
+            sql.append(" AND device_id = ?");
+            params.add(deviceId.trim());
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (title LIKE ? OR summary LIKE ?)");
+            String pattern = "%" + keyword.trim() + "%";
+            params.add(pattern);
+            params.add(pattern);
+        }
+        sql.append(" ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?");
+        params.add(Math.max(1, Math.min(limit, 100)));
+        params.add(Math.max(0, offset));
+        return jdbcTemplate.query(sql.toString(), this::mapConversation, params.toArray());
+    }
+
+    public List<String> listDistinctDevices(long userId) {
+        return jdbcTemplate.queryForList(
+                """
+                SELECT DISTINCT device_id
+                FROM omi_conversation
+                WHERE user_id = ? AND device_id IS NOT NULL AND device_id <> ''
+                ORDER BY device_id ASC
                 """,
-                this::mapConversation,
-                userId,
-                Math.max(1, Math.min(limit, 100)),
-                Math.max(0, offset));
+                String.class,
+                userId);
+    }
+
+    public Optional<MemoryModels.ActionItem> updateActionItemCompleted(long userId, long actionItemId, boolean completed) {
+        int updated = jdbcTemplate.update(
+                "UPDATE omi_action_item SET completed = ? WHERE id = ? AND user_id = ?",
+                completed,
+                actionItemId,
+                userId);
+        if (updated == 0) {
+            return Optional.empty();
+        }
+        return jdbcTemplate.query(
+                "SELECT id, conversation_id, description, completed, due_at FROM omi_action_item WHERE id = ? AND user_id = ?",
+                this::mapActionItem,
+                actionItemId,
+                userId)
+                .stream()
+                .findFirst();
     }
 
     public Optional<MemoryModels.ConversationDetail> findConversationDetail(long userId, long conversationId) {

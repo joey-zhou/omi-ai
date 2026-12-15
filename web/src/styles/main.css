@@ -1,0 +1,183 @@
+:root {
+  --omi-canvas: #f4f6fa;
+  --omi-surface: #ffffff;
+  --omi-primary: #1d63ed;
+  --omi-primary-soft: #eff6ff;
+  --omi-cyan: #0ea5e9;
+  --omi-text: #0f172a;
+  --omi-text-sub: #475569;
+  --omi-text-muted: #94a3b8;
+  --omi-border: #e6ebf2;
+  --omi-radius: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--omi-canvas);
+  color: var(--omi-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.omi-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.omi-topbar {
+  height: 56px;
+  padding: 0 20px;
+  background: var(--omi-surface);
+  border-bottom: 1px solid var(--omi-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.omi-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--omi-text);
+}
+
+.omi-brand-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #1b5cf0, #0ea5e9);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 15px;
+}
+
+.omi-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 310px minmax(480px, 1fr) 390px;
+  gap: 14px;
+  padding: 14px;
+}
+
+.omi-col {
+  background: var(--omi-surface);
+  border: 1px solid var(--omi-border);
+  border-radius: var(--omi-radius);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
+}
+
+.omi-col-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.omi-pill-tabs {
+  display: flex;
+  padding: 4px;
+  background: #eef2f7;
+  border-radius: 12px;
+  gap: 4px;
+}
+
+.omi-pill-tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--omi-text-sub);
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.omi-pill-tab.active {
+  background: #ffffff;
+  color: var(--omi-primary);
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.omi-conv-card {
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  margin-bottom: 10px;
+}
+
+.omi-conv-card:hover {
+  background: #f1f5f9;
+}
+
+.omi-conv-card.selected {
+  background: var(--omi-primary-soft);
+  border-color: rgba(29, 99, 237, 0.3);
+}
+
+.omi-segment-row {
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  margin-bottom: 8px;
+}
+
+.omi-segment-row:hover {
+  background: #f8fafc;
+}
+
+.omi-segment-row.playing {
+  background: #eff6ff;
+  border-color: rgba(29, 99, 237, 0.32);
+}
+
+.omi-speaker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: opacity 0.15s ease;
+}
+
+.omi-speaker-chip:hover {
+  opacity: 0.85;
+}
+
+@media (max-width: 1180px) {
+  .omi-workspace {
+    grid-template-columns: 270px minmax(380px, 1fr) 330px;
+  }
+}
