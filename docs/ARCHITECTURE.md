@@ -92,11 +92,11 @@ server/
   ├── adapter/omi/        # /v4/listen WS handler, REST parity endpoints, Omi Glass upload
   ├── audio/              # Codec normalization, VAD, ASR provider SPI, speaker embedding
   ├── memory/             # Conversation lifecycle, Qdrant vector repository, LLM extraction
-  ├── workspace/          # 3-column workspace APIs, waveform audio range streaming, PDF preview
-  └── security/           # Local JWT auth, multi-user isolation, audit trails
+  ├── workspace/          # 3-column workspace APIs, HTTP 206 audio range streaming, Apache PDFBox (Apache-2.0) attachments
+  └── security/           # Local HS256 JWT auth, multi-user isolation
 
 mobile-ble/               # Zero-Firebase Flutter BLE companion (Android-first APK + iOS CI compile-check)
-web/                      # Vue 3.5 + TypeScript + Ant Design Vue + WaveSurfer.js + PDF.js
+web/                      # Vue 3.5 + TypeScript + Ant Design Vue + WaveSurfer.js + PDF.js (:3000)
 ```
 
 ### Standalone Self-Contained Modules

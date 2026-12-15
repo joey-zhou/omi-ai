@@ -1,7 +1,7 @@
 # omi-ai
 
 <p align="center">
-  <strong>Community / Independent Self-Hosted Edition for <a href="https://github.com/BasedHardware/omi">BasedHardware/omi</a> — Zero Firebase. Zero Pinecone. 1-Command Docker Self-Hosted Java 25 / ONNX Backend &amp; Lightweight Flutter BLE Companion for Omi Pendant &amp; Omi Glass.</strong>
+  <strong>Community / Independent Self-Hosted Edition for <a href="https://github.com/BasedHardware/omi">BasedHardware/omi</a> — Zero Firebase. Zero Pinecone. 1-Command Docker Self-Hosted Java 25 / ONNX Backend, Vue 3.5 3-Column Workspace &amp; Zero-Firebase Flutter BLE Companion for Omi Pendant &amp; Omi Glass.</strong>
 </p>
 
 <p align="center">
@@ -9,39 +9,96 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/joey-zhou/omi-ai/releases"><img alt="Release" src="https://img.shields.io/github/v/release/joey-zhou/omi-ai?include_prereleases&color=1d63ed" /></a>
+  <a href="https://github.com/joey-zhou/omi-ai/actions"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/joey-zhou/omi-ai/ci.yml?branch=main&label=CI" /></a>
   <img alt="Java 25" src="https://img.shields.io/badge/Java-25-orange?logo=openjdk" />
   <img alt="Spring Boot 4.2" src="https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F?logo=springboot" />
+  <img alt="Vue 3.5" src="https://img.shields.io/badge/Web-Vue%203.5-4FC08D?logo=vuedotjs" />
   <img alt="Flutter" src="https://img.shields.io/badge/Companion-Flutter%20BLE-02569B?logo=flutter" />
   <img alt="Qdrant" src="https://img.shields.io/badge/Vector%20DB-Qdrant-DC244C" />
   <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-blue" />
 </p>
 
+<p align="center">
+  <img src="docs/assets/omi-ai-demo.gif" alt="omi-ai 15-second walkthrough: Docker Compose startup, Android BLE companion, Vue 3.5 three-column waveform workspace, and Qdrant cross-modal search" width="100%" />
+</p>
+
 ---
 
-> **Community Edition Notice**: `omi-ai` is an **independent, community-built self-hosted edition** compatible with [BasedHardware/omi](https://github.com/BasedHardware/omi) open-source hardware and protocols (not affiliated with or endorsed by BasedHardware).  
-> **Project Status**: Early scaffold & protocol alignment stage. Interfaces, Flutter BLE companion, and Docker Compose templates are under active development. Star or watch this repo to follow upcoming releases.
+> **Community Edition Notice**: `omi-ai` is an **independent, community-built self-hosted edition** compatible with [BasedHardware/omi](https://github.com/BasedHardware/omi) open-source wearables and protocols (not affiliated with or endorsed by BasedHardware).  
+> **v0.1.0 Available Now**: Self-contained multi-stage Docker Compose stack (MySQL 8.4 + Redis 7.4 + Qdrant + Java 25 Backend + Vue 3.5 Web Workspace) and prebuilt zero-Firebase Android APK on [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases).
 
 ## Why `omi-ai`?
 
-[BasedHardware/omi](https://github.com/BasedHardware/omi) has built an extraordinary open-source AI wearable ecosystem (Omi Pendant, Omi Glass ESP32-S3, and DIY BLE hardware). However, self-hosting the upstream Python backend in private networks, homelabs, or mainland China hits three recurring friction points:
+[BasedHardware/omi](https://github.com/BasedHardware/omi) created an awesome open-source AI wearable hardware ecosystem (Omi Pendant, Omi Glass ESP32-S3, and DIY Seeed XIAO BLE hardware). However, running a truly private, self-hosted setup in homelabs, company LANs, or mainland China hits three recurring roadblocks:
 
-1. **Cloud-Locked Core Dependencies**: The default backend relies on **Firebase Auth / Firestore** and **Pinecone** (cloud-only vector database) plus third-party cloud ASR (**Deepgram**).
-2. **Hardcoded Mobile Endpoints & Heavy Upstream Client**: Re-pointing the official mobile client away from `api.omi.me` requires compiling a heavy Firebase-bound Flutter tree and re-signing custom builds.
-3. **Production Multi-User & Workspace Gaps**: Teams, privacy-focused power users, and hardware integrators need a single-command Docker stack with local ONNX speech pipelines, accurate speaker identification, and a rich web review workspace.
+1. **Cloud-Locked Core Dependencies**: The upstream Python backend depends heavily on **Firebase Auth / Firestore**, cloud-only **Pinecone**, and cloud ASR (**Deepgram**).
+2. **Hardcoded Mobile Endpoints & Heavy Upstream Client**: Pointing the official app away from `api.omi.me` requires rebuilding and re-signing a large Firebase-bound Flutter tree.
+3. **Missing Desktop Review & Local Voiceprint Workflow**: Power users and teams want local CPU speaker diarization, synchronized waveform playback, meeting PDF reference + semantic indexing, and reliable offline sync recovery without any external cloud accounts.
 
-`omi-ai` provides a **100% standalone, self-contained, data-sovereign alternative** engineered on **Java 25 + Spring Boot 4.2 + ONNX Runtime + Qdrant + Vue 3** (zero private dependencies—clone and build directly), paired with an **Android-first, zero-Firebase Lightweight Flutter BLE Companion** (`mobile-ble/`) featuring lock-screen background BLE streaming keep-alive, custom backend URL configuration, and prebuilt Android APKs on GitHub Releases (with iOS maintained via open-source GitHub Actions CI compile checks).
+`omi-ai` solves all three in a **100% standalone, single-repository MIT stack**—zero private dependencies, zero Firebase, zero Pinecone, zero AGPL models.
 
 ### Comparison vs. Upstream Backend
 
 | Dimension | Official Omi Python Backend | `omi-ai` (Community Self-Hosted Edition) |
 |---|---|---|
-| **Auth & Primary DB** | Firebase Auth + Firestore | **MySQL 8.4 / PostgreSQL + Self-Hosted JWT** (zero Google Cloud) |
-| **Vector Memory Store** | Pinecone (managed cloud only) | **Qdrant** (fully local Docker container) |
-| **ASR & Voiceprint** | Deepgram / Speechmatics cloud | **Local Sherpa-ONNX / Domestic & OpenAI-compatible Cloud ASR + Local ONNX Speaker ID** |
-| **LLM Providers** | OpenAI-centric | **OpenAI-compatible, DeepSeek, Qwen/Bailian, Volcengine, Ollama / vLLM** |
-| **Companion App** | Firebase-bound Flutter app hardcoded to `api.omi.me` | **Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`, lock-screen keep-alive + Release APK; iOS CI compile-check)** |
-| **Web Review Workspace** | Minimal companion UI | **3-Column Workspace: Timeline + Waveform Transcript + Document/Action-Item Panel** |
-| **Deployment & Build** | Multi-cloud env + Firebase emulators | **100% Standalone Single-Repo Build + 1-Command `docker compose up -d` (air-gapped & China-network friendly)** |
+| **Auth & Primary DB** | Firebase Auth + Firestore | **MySQL 8.4 + Local HS256 JWT** (zero Google Cloud) |
+| **Vector Memory Store** | Pinecone (managed cloud only) | **Qdrant** (100% local Docker container) |
+| **ASR & Speaker ID** | Deepgram / Speechmatics cloud | **Pure-CPU Local Sherpa-ONNX / Cloud ASR SPI + Local CPU Speaker ID (`Whiten + AS-Norm`)** |
+| **LLM Providers** | OpenAI-centric | **OpenAI-compatible, DeepSeek, Aliyun Bailian (Qwen), Volcengine, Ollama / vLLM** |
+| **Companion App** | Firebase-bound app hardcoded to `api.omi.me` | **Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`, lock-screen Foreground Service + Release APK; iOS CI compile-check)** |
+| **Web Review Workspace** | Minimal companion UI | **Vue 3.5 Three-Column Workspace: Timeline/Search + WaveSurfer Click-to-Seek + Speaker Rename + Action Items + Apache PDFBox/PDF.js Preview** |
+| **Omi Glass Vision** | Cloud-coupled image pipeline | **Local BLE `19b10005` / `19b10006` JPEG Reassembly + `POST /v1/vision/frames` + Qdrant Indexing** |
+| **Offline Sync Recovery** | Can stall in `Uploaded · processing` | **Idempotent `(deviceId, sequenceId)` State Machine + Redis Lease Recovery** |
+
+---
+
+## Live Screenshots
+
+### Vue 3.5 Three-Column Memory, Waveform & Document Workspace
+
+<p align="center">
+  <img src="docs/assets/web-workspace.png" alt="Vue 3.5 three-column workspace with WaveSurfer waveform playback, colored speaker chips, Omi Glass frame strip, action items, and local PDF.js preview" width="100%" />
+</p>
+
+### Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`)
+
+<p align="center">
+  <img src="docs/assets/mobile-companion.png" alt="Zero-Firebase Flutter BLE companion showing live /v4/listen streaming, Android foreground keep-alive, and conversation history" width="100%" />
+</p>
+
+---
+
+## Quick Start (30 Seconds with Docker Compose)
+
+No local JDK, Maven, or Node installation required—both backend and frontend build cleanly inside multi-stage Docker containers from public registries:
+
+```bash
+git clone https://github.com/joey-zhou/omi-ai.git
+cd omi-ai
+cp .env.example .env
+# Optional: edit .env to configure your LLM / ASR API key or local Ollama endpoint
+docker compose up -d
+```
+
+Once healthy:
+- **Web Three-Column Workspace**: `http://localhost:3000` (default local account: `admin` / `omi123456`)
+- **Backend REST & WebSocket `/v4/listen`**: `http://localhost:8080` (`ws://localhost:8080/v4/listen`)
+- **Qdrant Vector Dashboard**: `http://localhost:6333/dashboard`
+
+### Hardware-Free End-to-End Verification
+
+Verify WebSocket streaming (`pcm16` / `pcm8` / `mulaw16` / `mulaw8` or any local WAV file), idempotent offline sync, and Qdrant retrieval using only Python's standard library:
+
+```bash
+python scripts/simulate_omi_ws.py --base-url http://127.0.0.1:8080 --codec pcm16
+```
+
+### Connect Android BLE Companion in 3 Steps
+
+1. Download **`omi-ai-companion-v0.1.0.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
+2. Open the **Profile / Node** tab, enter your self-hosted LAN/domain URL (e.g. `http://192.168.x.x:8080`), and sign in with `admin` / `omi123456` (or register a new local user).
+3. Switch to the **Device** tab to scan & pair any Omi Pendant / Omi Glass / ESP32-S3 device over BLE GATT (`19b10000-...`)—or tap **Simulate** to test without hardware.
 
 ---
 
@@ -56,15 +113,15 @@ flowchart LR
     end
 
     subgraph Relay["Mobile / Edge Relay"]
-        BLE["mobile-ble (Zero-Firebase Flutter BLE)\nBackground Keep-Alive + Custom WS URL"]
+        BLE["mobile-ble (Zero-Firebase Flutter BLE)\nAndroid Foreground Service + Custom WS URL"]
     end
 
     subgraph Backend["omi-ai (Java 25 + Spring Boot 4.2)"]
-        WS["/v4/listen WebSocket Ingress\nOpus/PCM16 Decode + Buffer"]
-        AUDIO["Local ONNX Audio Pipeline\nVAD + Streaming ASR + Speaker ID"]
-        MEM["Memory & Action Extractor\nLLM (Cloud / Ollama) + Qdrant"]
-        VIS["Omi Glass Frame Handler\nJPEG Reassembly + Vision Tagging"]
-        WEB["Vue 3.5 3-Column Workspace\nWaveform + Search + Docs"]
+        WS["/v4/listen WebSocket Ingress\nPCM / Mu-law / Opus -> 16kHz PCM"]
+        AUDIO["Local CPU ONNX Pipeline\nSilero VAD + ASR SPI + Speaker ID (Whiten + AS-Norm)"]
+        MEM["Memory & Action Extractor\nSpring AI 2.1 (Cloud / Ollama) + Qdrant"]
+        VIS["Omi Glass & PDF Pipeline\nJPEG Frames + Apache PDFBox (Apache-2.0)"]
+        WEB["Vue 3.5 Three-Column Workspace (:3000)\nWaveSurfer + Speaker Rename + PDF.js"]
     end
 
     subgraph Storage["100% Local Storage"]
@@ -73,28 +130,27 @@ flowchart LR
         QD[("Qdrant")]
     end
 
-    P & G & DIY -->|BLE GATT Notify| BLE
-    BLE -->|WSS /v4/listen & REST| WS
-    BLE -->|JPEG Frames| VIS
+    P & G & DIY -->|BLE GATT 19b10001 / 19b10005| BLE
+    BLE -->|WS /v4/listen & REST| WS
+    BLE -->|POST /v1/vision/frames| VIS
     WS --> AUDIO --> MEM
     VIS --> MEM
     MEM <--> DB & RD & QD
     WEB <--> Backend
 ```
 
-For full protocol details (BLE GATT UUIDs, audio codec IDs, background BLE keep-alive, Omi Glass JPEG framing, and `/v4/listen` contract), see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+For complete protocol documentation (BLE GATT UUIDs, audio codec IDs `0/1/10/11/20`, Omi Glass JPEG framing `0xFF 0xFF`, and `/v4/listen` contract), see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
-## Planned Features
+## Implemented Capabilities (`v0.1.0`)
 
-- [ ] **Zero-Cloud Core Stack**: Complete replacement of Firebase Auth, Firestore, and Pinecone with MySQL 8.4 + Redis 7.4 + Qdrant + JWT.
-- [ ] **Omi `/v4/listen` Protocol Compatibility**: Native WebSocket audio ingestion supporting `pcm16`, `pcm8`, `mulaw`, and `opus` (16 kHz mono).
-- [ ] **Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`)**: Verified on real Android + ESP32-S3 hardware with Android Foreground Service lock-screen BLE keep-alive, custom backend URL, JWT login, offline ring-buffer retry, and prebuilt Android APK releases on GitHub (iOS kept verified via open-source GitHub Actions compile checks).
-- [ ] **Local-First Speech & Voiceprint Pipeline**: Pure-CPU ONNX VAD, streaming ASR (Sherpa-ONNX / cloud providers), and speaker identification (`ERes2NetV2` + anonymous speaker clustering & one-click rename).
-- [ ] **3-Column Memory & Meeting Workspace (`web/`)**: Timeline navigation, speaker-labeled transcripts with synchronized waveform playback (`wavesurfer.js`), cross-conversation Qdrant semantic Q&A, action items, and attached PDF viewing.
-- [ ] **Omi Glass Vision Capture**: BLE photo stream reassembly (`19b10005` / `19b10006`) with multimodal scene memory indexing.
-- [ ] **Reliable Offline Sync Recovery**: Idempotent upload queue designed to avoid stuck processing states after intermittent BLE/network dropouts.
+- [x] **Zero-Cloud Core Stack**: MySQL 8.4 + Flyway migrations + Redis 7.4 + Qdrant + local HS256 JWT (zero Firebase, zero Pinecone).
+- [x] **Omi `/v4/listen` Protocol Compatibility**: Real-time WebSocket ingestion normalizing `pcm16`, `pcm8`, `mulaw16`, `mulaw8`, and pure-Java `opus` (Concentus) to 16 kHz mono PCM.
+- [x] **Local CPU Speaker Identification & Retroactive Rename**: Bounded-thread-pool ONNX speaker embedding (`ERes2NetV2` compatible, clean-room Apache-2.0/MIT models only) + `Whiten + AS-Norm` scoring, anonymous clustering (`Speaker A/B`), and one-click rename across current & historical segments + Qdrant payloads.
+- [x] **Vue 3.5 Three-Column Workspace (`web/`)**: Date/device/keyword filtered timeline + Qdrant semantic search; `wavesurfer.js` HTTP 206 Range waveform playback with click-segment-to-seek; colored speaker chips & rename modal; Omi Glass frame lightbox; bottom cross-session Qdrant Q&A; interactive action items; pure Apache-2.0 **Apache PDFBox + PDF.js** preview & indexing (zero AGPL models).
+- [x] **Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`)**: Direct `flutter_blue_plus` GATT audio & Omi Glass `19b10005`/`19b10006` JPEG reassembly, Android Foreground Service lock-screen keep-alive, custom backend URL, local offline ring buffer, prebuilt Release APK, and iOS `--no-codesign` CI verification.
+- [x] **Idempotent Offline Sync State Machine**: `(deviceId, sequenceId)` uniqueness + Redis lease recovery preventing stuck `Uploaded · processing` states.
 
 ---
 
@@ -102,29 +158,10 @@ For full protocol details (BLE GATT UUIDs, audio codec IDs, background BLE keep-
 
 | Device | Chipset | Transport | Status |
 |---|---|---|---|
-| **Omi Pendant / DevKit / CV1** | Nordic nRF52840 (Zephyr) | BLE GATT (`19b10000-...`) | Target v0.1 |
-| **Omi Glass / ESP32-S3** | ESP32-S3 (+ Camera optional) | BLE Audio + JPEG (`19b10005`) | Primary Test Target (v0.1/v0.2) |
-| **DIY Pendant (Seeed XIAO BLE Sense)** | nRF52840 | BLE GATT (`19b10000-...`) | Target v0.1 |
-| **Browser / Desktop Mic** | Any OS | Direct WebSocket `/v4/listen` | Target v0.1 |
-
----
-
-## Quick Start (Docker Compose)
-
-> Note: Service containers are wired via the template below; runnable Docker images and prebuilt Flutter companion APKs will be published starting with `v0.1.0`.
-
-```bash
-git clone https://github.com/joey-zhou/omi-ai.git
-cd omi-ai
-cp .env.example .env
-# Edit .env to configure your LLM / ASR provider (or local Ollama / Sherpa-ONNX)
-docker compose up -d
-```
-
-Once started:
-- Web Workspace: `http://localhost:8080`
-- WebSocket Ingestion Endpoint: `ws://localhost:8080/v4/listen`
-- Qdrant Dashboard: `http://localhost:6333/dashboard`
+| **Omi Pendant / DevKit / CV1** | Nordic nRF52840 (Zephyr) | BLE GATT (`19b10000-...`, Opus / PCM / Mu-law) | Supported (`v0.1.0`) |
+| **Omi Glass / ESP32-S3** | ESP32-S3 (+ Camera) | BLE Audio + JPEG (`19b10005` / `19b10006`) | Supported (`v0.1.0`) |
+| **DIY Pendant (Seeed XIAO BLE Sense)** | nRF52840 | BLE GATT (`19b10000-...`) | Supported (`v0.1.0`) |
+| **Hardware-Free Simulator / WAV Input** | Any OS | Direct WebSocket `/v4/listen` (`scripts/simulate_omi_ws.py`) | Verified (`v0.1.0`) |
 
 ---
 
@@ -132,12 +169,20 @@ Once started:
 
 ```text
 omi-ai/
-├── server/                 # Self-contained Java 25 + Spring Boot 4.2 backend (zero private deps)
-├── mobile-ble/             # Android-first zero-Firebase Flutter BLE companion (Release APK + iOS CI check)
-├── web/                    # Vue 3.5 + TypeScript 3-column memory workspace
+├── server/                 # Standalone Java 25 + Spring Boot 4.2 + Spring AI 2.1 backend
+│   └── src/main/java/.../
+│       ├── adapter/omi/    # Isolated /v4/listen WS, codec normalizer, Omi Glass vision APIs
+│       ├── audio/          # VAD, ASR SPI, local CPU speaker ID (Whiten + AS-Norm)
+│       ├── memory/         # MySQL/Qdrant persistence, RAG gateway, idempotent offline sync
+│       ├── workspace/      # Filtered timeline, HTTP 206 Range WAV, Apache PDFBox attachments
+│       └── security/       # Local HS256 JWT & per-user isolation
+├── web/                    # Vue 3.5 + TypeScript + Ant Design Vue + WaveSurfer.js + PDF.js
+├── mobile-ble/             # Android-first zero-Firebase Flutter BLE companion (MIT / BSD-3 deps)
+├── scripts/                # Zero-dependency Python /v4/listen E2E audio simulator
 ├── docs/
-│   └── ARCHITECTURE.md     # Protocol specs, GATT UUIDs, and system design
-├── docker-compose.yml      # All-in-one self-hosted stack (MySQL + Redis + Qdrant + omi-ai)
+│   ├── ARCHITECTURE.md     # Protocol specs, GATT UUIDs, and module boundaries
+│   └── assets/             # Demo GIF & screenshots
+├── docker-compose.yml      # Full self-hosted stack (MySQL + Redis + Qdrant + Backend + Web)
 ├── .env.example            # Configuration template
 └── LICENSE                 # MIT License
 ```
@@ -146,13 +191,13 @@ omi-ai/
 
 ## Roadmap
 
-- **v0.1 (Core Loop)**: Standalone zero-cloud auth/DB/Qdrant stack, `/v4/listen` Opus/PCM streaming, local/cloud ASR, and Android-first zero-Firebase Flutter BLE companion APK (real Android + ESP32-S3 verified; iOS CI compile-check).
-- **v0.2 (Speaker ID & Workspace)**: On-premise speaker identification & clustering, 3-column waveform workspace, action-item extraction, and Omi Glass JPEG vision pipeline.
-- **v0.3 (Resilience & Conference Extension)**: Idempotent offline sync queue, multi-user team spaces, and optional USB spatial microphone array (e.g., ReSpeaker XVF3800) conference-room ingestion.
+- **`v0.1.0` (Shipped)**: Standalone zero-cloud backend, `/v4/listen` multi-codec streaming, idempotent offline sync, local CPU speaker diarization + retroactive rename, Vue 3.5 three-column waveform/PDF workspace, Omi Glass JPEG pipeline, and zero-Firebase Android Release APK.
+- **`v0.2` (Clean-Room Audio Models)**: Plug-and-play clean-room Apache-2.0 bilingual acoustic endpointing, target-speaker separation, and multi-channel speaker ONNX packs.
+- **`v0.3` (Conference Room & Team Spaces)**: Spatial USB microphone array mode (e.g. off-the-shelf `ReSpeaker XVF3800` 360° DOA + voiceprint fusion), shared team spaces, and Markdown/Obsidian sync.
 
 ---
 
 ## Acknowledgments & License
 
-- Built with deep respect for the upstream open-source hardware and firmware ecosystem at [BasedHardware/omi](https://github.com/BasedHardware/omi).
+- Built with deep respect for the upstream open-source wearable hardware & firmware community at [BasedHardware/omi](https://github.com/BasedHardware/omi).
 - Released under the [MIT License](LICENSE).
