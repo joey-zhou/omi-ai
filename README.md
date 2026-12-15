@@ -26,7 +26,7 @@
 ---
 
 > **Community Edition Notice**: `omi-ai` is an **independent, community-built self-hosted edition** compatible with [BasedHardware/omi](https://github.com/BasedHardware/omi) open-source wearables and protocols (not affiliated with or endorsed by BasedHardware).  
-> **v0.1.0 Available Now**: Self-contained multi-stage Docker Compose stack (MySQL 8.4 + Redis 7.4 + Qdrant + Java 25 Backend + Vue 3.5 Web Workspace) and prebuilt zero-Firebase Android APK on [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases).
+> **v0.2.0 Available Now**: Self-contained multi-stage Docker Compose stack (MySQL 8.4 + Redis 7.4 + Qdrant + Java 25 Backend + Vue 3.5 Web Workspace), 360° DOA Spatial Conference Mode (`ReSpeaker XVF3800`), Team Shared Knowledge Spaces RBAC, WeCom/Feishu/DingTalk/Slack Webhook cards, Obsidian bidirectional sync, and prebuilt zero-Firebase Android APK on [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases).
 
 ## Why `omi-ai`?
 
@@ -49,7 +49,8 @@
 | **Companion App** | Firebase-bound app hardcoded to `api.omi.me` | **Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`, lock-screen Foreground Service + Release APK; iOS CI compile-check)** |
 | **Web Review Workspace** | Minimal companion UI | **Vue 3.5 Three-Column Workspace: Timeline/Search + WaveSurfer Click-to-Seek + Speaker Rename + Action Items + Apache PDFBox/PDF.js Preview** |
 | **Omi Glass Vision** | Cloud-coupled image pipeline | **Local BLE `19b10005` / `19b10006` JPEG Reassembly + `POST /v1/vision/frames` + Qdrant Indexing** |
-| **Offline Sync Recovery** | Can stall in `Uploaded · processing` | **Idempotent `(deviceId, sequenceId)` State Machine + Redis Lease Recovery** |
+| **Conference & Team Ops** | Personal mobile-only focus | **ReSpeaker XVF3800 360° DOA + Voiceprint Fusion, Team Spaces RBAC (`OWNER/EDITOR/VIEWER`), WeCom/Feishu/DingTalk/Slack Cards & Obsidian Sync** |
+| **Offline Sync & Air-Gap** | Can stall in `Uploaded · processing` | **Idempotent `(deviceId, sequenceId)` Redis Lease Queue + 1-Command Offline Bundle Packager** |
 
 ---
 
@@ -59,6 +60,12 @@
 
 <p align="center">
   <img src="docs/assets/web-workspace.png" alt="Vue 3.5 three-column workspace with WaveSurfer waveform playback, colored speaker chips, Omi Glass frame strip, action items, and local PDF.js preview" width="100%" />
+</p>
+
+### Spatial Conference-Room Mode (360° DOA + Team Spaces + Obsidian Sync)
+
+<p align="center">
+  <img src="docs/assets/conference-workspace.png" alt="Spatial conference-room workspace with 6 speakers separated by 360-degree DOA azimuths, team space switcher, webhook notifications, and Obsidian bidirectional sync" width="100%" />
 </p>
 
 ### Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`)
@@ -91,12 +98,20 @@ Once healthy:
 Verify WebSocket streaming (`pcm16` / `pcm8` / `mulaw16` / `mulaw8` or any local WAV file), idempotent offline sync, and Qdrant retrieval using only Python's standard library:
 
 ```bash
+# Personal wearable / WAV streaming verification
 python scripts/simulate_omi_ws.py --base-url http://127.0.0.1:8080 --codec pcm16
+
+# 6-person ReSpeaker XVF3800 360-degree DOA conference-room simulation (no hardware required)
+python scripts/respeaker_xvf3800_relay.py --base-url http://127.0.0.1:3000 --simulate-room 6
+
+# Clean-room ONNX model validation / download & air-gapped offline bundle export
+python scripts/download_clean_models.py --dry-run
+python scripts/package_offline_bundle.py --version v0.2.0
 ```
 
 ### Connect Android BLE Companion in 3 Steps
 
-1. Download **`omi-ai-companion-v0.1.0.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
+1. Download **`omi-ai-companion-v0.2.0.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
 2. Open the **Profile / Node** tab, enter your self-hosted LAN/domain URL (e.g. `http://192.168.x.x:8080`), and sign in with `admin` / `omi123456` (or register a new local user).
 3. Switch to the **Device** tab to scan & pair any Omi Pendant / Omi Glass / ESP32-S3 device over BLE GATT (`19b10000-...`)—or tap **Simulate** to test without hardware.
 
@@ -143,14 +158,16 @@ For complete protocol documentation (BLE GATT UUIDs, audio codec IDs `0/1/10/11/
 
 ---
 
-## Implemented Capabilities (`v0.1.0`)
+## Implemented Capabilities (`v0.2.0`)
 
 - [x] **Zero-Cloud Core Stack**: MySQL 8.4 + Flyway migrations + Redis 7.4 + Qdrant + local HS256 JWT (zero Firebase, zero Pinecone).
 - [x] **Omi `/v4/listen` Protocol Compatibility**: Real-time WebSocket ingestion normalizing `pcm16`, `pcm8`, `mulaw16`, `mulaw8`, and pure-Java `opus` (Concentus) to 16 kHz mono PCM.
-- [x] **Local CPU Speaker Identification & Retroactive Rename**: Bounded-thread-pool ONNX speaker embedding (`ERes2NetV2` compatible, clean-room Apache-2.0/MIT models only) + `Whiten + AS-Norm` scoring, anonymous clustering (`Speaker A/B`), and one-click rename across current & historical segments + Qdrant payloads.
-- [x] **Vue 3.5 Three-Column Workspace (`web/`)**: Date/device/keyword filtered timeline + Qdrant semantic search; `wavesurfer.js` HTTP 206 Range waveform playback with click-segment-to-seek; colored speaker chips & rename modal; Omi Glass frame lightbox; bottom cross-session Qdrant Q&A; interactive action items; pure Apache-2.0 **Apache PDFBox + PDF.js** preview & indexing (zero AGPL models).
-- [x] **Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`)**: Direct `flutter_blue_plus` GATT audio & Omi Glass `19b10005`/`19b10006` JPEG reassembly, Android Foreground Service lock-screen keep-alive, custom backend URL, local offline ring buffer, prebuilt Release APK, and iOS `--no-codesign` CI verification.
-- [x] **Idempotent Offline Sync State Machine**: `(deviceId, sequenceId)` uniqueness + Redis lease recovery preventing stuck `Uploaded · processing` states.
+- [x] **Clean-Room ONNX Audio Registry & Local CPU Speaker ID**: Strict permissive-license model registry (`Apache-2.0`/`MIT`/`CC0` only, rejecting NC-ND/AGPL packs; see [docs/MODELS.md](docs/MODELS.md)), optional ONNX speech separation + `ERes2NetV2` speaker embeddings + `Whiten + AS-Norm` scoring & retroactive rename.
+- [x] **Spatial Conference-Room Mode (`ReSpeaker XVF3800`)**: Fuses 360° USB DOA azimuth angles (`{"type":"doa","angle_deg":...}`) with local voiceprints for 6–10 person conference rooms via [scripts/respeaker_xvf3800_relay.py](scripts/respeaker_xvf3800_relay.py).
+- [x] **Enterprise Action-Item Webhook Cards**: Automatic meeting summary & checklist push to **WeCom (企业微信)**, **Feishu (飞书交互卡片 + HMAC)**, **DingTalk (钉钉)**, **Slack (Block Kit)**, and generic signed webhooks.
+- [x] **Team Shared Knowledge Spaces RBAC & Obsidian Bidirectional Sync**: Multi-user shared spaces (`OWNER`/`EDITOR`/`VIEWER`) scoped across MySQL & Qdrant, full Obsidian Vault `.zip` / single `.md` export, edited Markdown write-back import, and 1-command air-gapped offline packaging (`scripts/package_offline_bundle.py`).
+- [x] **Vue 3.5 Three-Column Workspace (`web/`)**: Timeline/search + space switcher, `wavesurfer.js` HTTP 206 click-to-seek, colored speaker chips + 360° DOA badges, Omi Glass lightbox, Qdrant Q&A, action items, and pure Apache-2.0 **Apache PDFBox + PDF.js** preview.
+- [x] **Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`)**: Direct `flutter_blue_plus` GATT audio & Omi Glass `19b10005`/`19b10006` JPEG reassembly, Android Foreground Service lock-screen keep-alive, offline ring-buffer sync, prebuilt Release APK, and iOS `--no-codesign` CI verification.
 
 ---
 
@@ -161,7 +178,8 @@ For complete protocol documentation (BLE GATT UUIDs, audio codec IDs `0/1/10/11/
 | **Omi Pendant / DevKit / CV1** | Nordic nRF52840 (Zephyr) | BLE GATT (`19b10000-...`, Opus / PCM / Mu-law) | Supported (`v0.1.0`) |
 | **Omi Glass / ESP32-S3** | ESP32-S3 (+ Camera) | BLE Audio + JPEG (`19b10005` / `19b10006`) | Supported (`v0.1.0`) |
 | **DIY Pendant (Seeed XIAO BLE Sense)** | nRF52840 | BLE GATT (`19b10000-...`) | Supported (`v0.1.0`) |
-| **Hardware-Free Simulator / WAV Input** | Any OS | Direct WebSocket `/v4/listen` (`scripts/simulate_omi_ws.py`) | Verified (`v0.1.0`) |
+| **ReSpeaker XVF3800 USB Array** | XMOS XVF3800 (4-Mic) | USB 16 kHz PCM + 360° DOA (`respeaker_xvf3800_relay.py`) | Supported (`v0.2.0`) |
+| **Hardware-Free Simulator / WAV Input** | Any OS | Direct WebSocket `/v4/listen` (`scripts/simulate_omi_ws.py`) | Verified (`v0.1.0`+) |
 
 ---
 
@@ -192,8 +210,8 @@ omi-ai/
 ## Roadmap
 
 - **`v0.1.0` (Shipped)**: Standalone zero-cloud backend, `/v4/listen` multi-codec streaming, idempotent offline sync, local CPU speaker diarization + retroactive rename, Vue 3.5 three-column waveform/PDF workspace, Omi Glass JPEG pipeline, and zero-Firebase Android Release APK.
-- **`v0.2` (Clean-Room Audio Models)**: Plug-and-play clean-room Apache-2.0 bilingual acoustic endpointing, target-speaker separation, and multi-channel speaker ONNX packs.
-- **`v0.3` (Conference Room & Team Spaces)**: Spatial USB microphone array mode (e.g. off-the-shelf `ReSpeaker XVF3800` 360° DOA + voiceprint fusion), shared team spaces, and Markdown/Obsidian sync.
+- **`v0.2.0` (Shipped)**: Clean-room ONNX model pack registry & HuggingFace guide ([docs/MODELS.md](docs/MODELS.md)), ReSpeaker XVF3800 360° DOA + voiceprint spatial conference mode, WeCom/Feishu/DingTalk/Slack webhook cards, Team Shared Knowledge Spaces RBAC, Obsidian bidirectional Markdown/Vault sync, and air-gapped offline bundle packager.
+- **`v0.3` (Next)**: Live WebRTC browser microphone capture, custom clean-room HuggingFace ONNX checkpoint packs, and automated recurring calendar/meeting digests.
 
 ---
 

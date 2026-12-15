@@ -26,7 +26,7 @@
 ---
 
 > **社区独立版声明**：`omi-ai` 是面向 [BasedHardware/omi](https://github.com/BasedHardware/omi) 开源穿戴硬件与协议打造的**独立社区自托管版（Community / Independent Self-Hosted Edition）**，非官方隶属项目。  
-> **`v0.1.0` 现已发布**：开箱即用的多阶段 Docker Compose 全栈编排（MySQL 8.4 + Redis 7.4 + Qdrant + Java 25 后端 + Vue 3.5 三栏工作台）与预编译零 Firebase Android APK 均可在 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 直接获取。
+> **`v0.2.0` 现已发布**：全栈多阶段 Docker Compose 编排、洁净许可 ONNX 模型注册表、`ReSpeaker XVF3800` 360° 空间会议室模式、团队共享知识空间 RBAC、企微/飞书/钉钉/Slack 待办卡片、Obsidian 双向同步、离线一键打包脚本及预编译零 Firebase Android APK 均可在 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 获取。
 
 ## 为什么需要 `omi-ai`？
 
@@ -49,7 +49,8 @@
 | **移动端伴生端** | 绑定 Firebase 且硬编码 `api.omi.me` | **Android 优先零 Firebase Flutter BLE 伴生端（锁屏保活 + Release 预编译 APK；iOS CI 编检）** |
 | **Web 记忆工作台** | 极简界面 | **Vue 3.5 三栏工作台：时间轴/搜索 + WaveSurfer 点击跳原声 + 说话人改名回写 + 待办 + 纯 Apache-2.0 PDFBox/PDF.js 预览** |
 | **Omi Glass 视觉帧** | 绑定云端图像流程 | **BLE `19b10005` / `19b10006` JPEG 分片重组 + `POST /v1/vision/frames` 落盘与 Qdrant 索引** |
-| **离线录音续传** | 偶发卡在 `Uploaded · processing` | **`(deviceId, sequenceId)` 幂等队列 + Redis 租约自动恢复状态机** |
+| **会议室与团队协作** | 偏个人单机使用 | **`ReSpeaker XVF3800` 360° DOA 声纹融合、团队空间 RBAC、企微/飞书/钉钉/Slack 卡片、Obsidian 双向同步** |
+| **离线续传与内网打包** | 偶发卡在 `Uploaded · processing` | **`(deviceId, sequenceId)` 幂等队列 + Redis 租约恢复 + 内网离线一键打包脚本** |
 
 ---
 
@@ -59,6 +60,12 @@
 
 <p align="center">
   <img src="docs/assets/web-workspace.png" alt="Vue 3.5 三栏记忆工作台：左侧时间轴检索、中间 WaveSurfer 原声波形与多说话人改名及 Omi Glass 视觉帧、右侧摘要待办与本地 PDF.js 预览" width="100%" />
+</p>
+
+### 空间会议室模式（360° DOA 标人 + 团队共享空间 + Obsidian 双向同步）
+
+<p align="center">
+  <img src="docs/assets/conference-workspace.png" alt="6 人环形会议室 360° DOA 声纹融合、团队空间权限切换、Webhook 推送与 Obsidian 双向同步实机界面" width="100%" />
 </p>
 
 ### Android 优先零 Firebase Flutter BLE 伴生端（`mobile-ble/`）
@@ -91,12 +98,20 @@ docker compose up -d
 仅依赖 Python 标准库，支持 `pcm16` / `pcm8` / `mulaw16` / `mulaw8` 及任意本地 WAV 音频验证实时转写、幂等离线同步与 Qdrant 问答：
 
 ```bash
+# 个人穿戴 / 本地 WAV 音频端到端回归
 python scripts/simulate_omi_ws.py --base-url http://127.0.0.1:8080 --codec pcm16
+
+# 6 人 ReSpeaker XVF3800 360° DOA 空间会议室无硬件仿真
+python scripts/respeaker_xvf3800_relay.py --base-url http://127.0.0.1:3000 --simulate-room 6
+
+# 洁净 ONNX 模型合规校验与拉取 / 离线内网一键打包
+python scripts/download_clean_models.py --dry-run
+python scripts/package_offline_bundle.py --version v0.2.0
 ```
 
 ### Android 伴生端 3 步连接指南
 
-1. 前往 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 下载预编译 **`omi-ai-companion-v0.1.0.apk`** 并安装到手机。
+1. 前往 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 下载预编译 **`omi-ai-companion-v0.2.0.apk`** 并安装到手机。
 2. 打开「我的」页，填写私有后端地址（如 `http://192.168.x.x:8080`），用 `admin` / `omi123456` 登录或注册新账号。
 3. 切回「设备」页扫描连接 Omi 吊坠 / Omi Glass / ESP32-S3（BLE GATT `19b10000-...`），或点击「模拟录制」无硬件体验全流程。
 
@@ -143,14 +158,16 @@ flowchart LR
 
 ---
 
-## 已交付特性（`v0.1.0`）
+## 已交付特性（`v0.2.0`）
 
 - [x] **零云依赖核心栈**：MySQL 8.4 + Flyway 迁移 + Redis 7.4 + Qdrant + 本地 HS256 JWT（彻底移除 Firebase 与 Pinecone）。
 - [x] **兼容 Omi `/v4/listen` 实时流协议**：支持 `pcm16`、`pcm8`、`mulaw16`、`mulaw8` 及纯 Java `opus`（Concentus）解码归一化。
-- [x] **本地 CPU 声纹标人与历史回写**：有界推理线程池运行洁净许可 ONNX 声纹模型（`ERes2NetV2` 兼容）与 `Whiten + AS-Norm` 校准打分，自动区分已知声纹与匿名聚类（`Speaker A/B`），一键改名自动回写本会话、历史匿名片段与 Qdrant 向量标签。
-- [x] **Vue 3.5 三栏记忆与文档工作台（`web/`）**：日期/设备/关键词时间轴筛选 + Qdrant 全局语义搜索；`wavesurfer.js` HTTP 206 分片原声波形点击跳转；多说话人区分配色改名弹窗；Omi Glass 视觉帧缩略图与灯箱；底部跨会话 Qdrant 问答；交互式待办清单；纯 Apache-2.0 **Apache PDFBox + PDF.js** 本地预览与索引（零 AGPL 模型）。
-- [x] **Android 优先零 Firebase Flutter BLE 伴生端（`mobile-ble/`）**：直连 `flutter_blue_plus` GATT 音频与 Omi Glass `19b10005`/`19b10006` 图像分片重组、Android 前台服务锁屏保活、断网环形缓存幂等续传、Release 预编译 APK 直发及 iOS `--no-codesign` CI 编译校验。
-- [x] **防卡死离线同步恢复队列**：基于 `(deviceId, sequenceId)` 幂等去重与 Redis 租约超时自动恢复，根治离线录音卡在 `Uploaded · processing` 状态。
+- [x] **洁净许可 ONNX 模型注册表与本地声纹标人**：仅允许 `Apache-2.0` / `MIT` / `CC0` 洁净模型（启动与拉取双端拒绝 NC-ND/AGPL，见 [docs/MODELS.md](docs/MODELS.md)），内置声纹 `Whiten + AS-Norm` 校准与改名批量回写。
+- [x] **空间会议室模式（`ReSpeaker XVF3800`）**：接入 360° DOA 方位帧与本地声纹融合，精准区分 6–10 人会议室说话人（配套 [respeaker_xvf3800_relay.py](scripts/respeaker_xvf3800_relay.py)）。
+- [x] **多平台 Webhook 待办卡片**：会议归档后自动推送结构化摘要与待办卡片至 **企业微信**、**飞书（含 HMAC 验签）**、**钉钉**、**Slack** 与通用签名 Webhook。
+- [x] **团队共享知识空间 RBAC 与 Obsidian 双向同步**：支持 `OWNER`/`EDITOR`/`VIEWER` 角色隔离与空间级 Qdrant 检索、整库 Obsidian Vault `.zip` / 单篇 `.md` 导出、修改回写同步及离线一键打包（[package_offline_bundle.py](scripts/package_offline_bundle.py)）。
+- [x] **Vue 3.5 三栏记忆与文档工作台（`web/`）**：时间轴与语义检索、`wavesurfer.js` 点击跳原声、多说话人 360° DOA 徽章、Omi Glass 灯箱、待办清单与纯 Apache-2.0 **Apache PDFBox + PDF.js** 本地预览。
+- [x] **Android 优先零 Firebase Flutter BLE 伴生端（`mobile-ble/`）**：直连 GATT 音频与 Omi Glass JPEG 分片重组、Android 前台服务锁屏保活、断网环形缓存幂等续传、Release APK 直发与 iOS `--no-codesign` CI 校验。
 
 ---
 
@@ -161,7 +178,8 @@ flowchart LR
 | **Omi 吊坠 / DevKit / CV1** | Nordic nRF52840 (Zephyr) | BLE GATT (`19b10000-...`, Opus / PCM / Mu-law) | 已支持 (`v0.1.0`) |
 | **Omi Glass / ESP32-S3** | ESP32-S3（可选摄像头） | BLE 音频 + JPEG (`19b10005` / `19b10006`) | 已支持 (`v0.1.0`) |
 | **百元 DIY 吊坠 (Seeed XIAO BLE Sense)** | nRF52840 | BLE GATT (`19b10000-...`) | 已支持 (`v0.1.0`) |
-| **无硬件模拟 / 本地 WAV 输入** | 全平台 | 直连 WebSocket `/v4/listen` (`scripts/simulate_omi_ws.py`) | 已验证 (`v0.1.0`) |
+| **ReSpeaker XVF3800 USB 麦阵** | XMOS XVF3800 (4 麦环形) | USB 16 kHz PCM + 360° DOA (`respeaker_xvf3800_relay.py`) | 已支持 (`v0.2.0`) |
+| **无硬件模拟 / 本地 WAV 输入** | 全平台 | 直连 WebSocket `/v4/listen` (`scripts/simulate_omi_ws.py`) | 已验证 (`v0.1.0`+) |
 
 ---
 
@@ -192,8 +210,8 @@ omi-ai/
 ## 路线图
 
 - **`v0.1.0`（已发布）**：零云依赖后端、`/v4/listen` 多编码流式转写、幂等离线同步、本地 CPU 声纹聚类与历史回写、Vue 3.5 三栏波形与 PDF 工作台、Omi Glass 视觉帧及零 Firebase Android Release APK。
-- **`v0.2`（洁净许可开源小模型增强）**：一键挂载 Apache-2.0 双语声学判停、洁净叠声分离与多信道声纹 ONNX 权重包。
-- **`v0.3`（会议室空间音频与团队协作）**：现货 USB 多麦阵列（如 `ReSpeaker XVF3800` 360° DOA 方位角与声纹融合）、团队共享记忆空间与 Markdown / Obsidian 同步导出。
+- **`v0.2.0`（已发布）**：洁净许可 ONNX 模型注册表与 HuggingFace 互链指南（[docs/MODELS.md](docs/MODELS.md)）、`ReSpeaker XVF3800` 360° DOA 空间会议室模式、企微/飞书/钉钉/Slack 待办卡片、团队共享知识空间 RBAC、Obsidian 双向同步与内网离线一键打包。
+- **`v0.3`（规划中）**：Web 浏览器 WebRTC 麦克风直录、洁净开源双语 ONNX 权重一键包与定期会议纪要自动聚合。
 
 ---
 

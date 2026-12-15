@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "project_url": "https://github.com/joey-zhou/omi-ai",
+  "models": [
+    {
+      "role": "vad",
+      "name": "Silero VAD v5",
+      "file": "silero_vad.onnx",
+      "license": "MIT",
+      "huggingface_repo": "snakers4/silero-vad",
+      "download_url": "https://huggingface.co/onnx-community/silero-vad/resolve/main/onnx/model.onnx",
+      "training_data": "Clean permissive public speech corpora",
+      "sha256": ""
+    },
+    {
+      "role": "endpoint",
+      "name": "Bilingual Acoustic Endpointing (Clean-Room)",
+      "file": "endpoint_clean.onnx",
+      "license": "Apache-2.0",
+      "huggingface_repo": "joey-zhou/omi-clean-audio-models",
+      "download_url": "",
+      "training_data": "Clean-room permissive bilingual open speech corpora",
+      "sha256": ""
+    },
+    {
+      "role": "separator",
+      "name": "Clean-Room Target Speech Separator",
+      "file": "separator_clean.onnx",
+      "license": "Apache-2.0",
+      "huggingface_repo": "joey-zhou/omi-clean-audio-models",
+      "download_url": "",
+      "training_data": "Clean-room synthetic mixtures + permissive open speech",
+      "sha256": ""
+    },
+    {
+      "role": "speaker",
+      "name": "Clean-Room ERes2NetV2 Speaker Encoder",
+      "file": "eres2netv2_clean.onnx",
+      "license": "Apache-2.0",
+      "huggingface_repo": "joey-zhou/omi-clean-audio-models",
+      "download_url": "",
+      "training_data": "Clean-room permissive open speaker corpora (Apache-2.0 / CC0)",
+      "sha256": ""
+    }
+  ]
+}

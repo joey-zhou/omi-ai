@@ -105,6 +105,11 @@ web/                      # Vue 3.5 + TypeScript + Ant Design Vue + WaveSurfer.j
 
 ---
 
-## 5. Extension: Spatial Conference-Room Mode (Planned v0.3)
+## 5. Spatial Conference-Room Mode, Team Spaces & Obsidian Sync (Implemented in v0.2.0)
 
-Beyond personal wearables, the exact same ingestion and memory core is designed to accept multi-channel spatial audio streams from off-the-shelf USB microphone arrays (such as the 4-mic circular **ReSpeaker XVF3800** providing 360-degree Direction-of-Arrival metadata). Combining hardware DOA azimuth angles with local voiceprint embeddings improves multi-speaker attribution during overlapping conference-room discussions without requiring any cloud transcription service.
+Beyond personal wearables, the ingestion and memory core supports multi-participant conference rooms and team collaboration:
+
+- **360° DOA + Voiceprint Fusion**: USB microphone array relays (such as `scripts/respeaker_xvf3800_relay.py` for the off-the-shelf 4-mic **ReSpeaker XVF3800**) send JSON azimuth telemetry (`{"type":"doa","angle_deg":120}`) alongside 16 kHz PCM on `/v4/listen`. `SpatialSpeakerFusion` fuses circular angular affinity with local CPU voiceprint cosine scores to separate 6–10 seated speakers cleanly.
+- **Clean-Room Model Governance**: `CleanRoomModelRegistry` (`GET /v1/models/status`) enforces permissive-only licenses (`Apache-2.0`, `MIT`, `CC0-1.0`, `BSD-3-Clause`) and rejects NC-ND/AGPL packs. See [docs/MODELS.md](MODELS.md).
+- **Team Shared Knowledge Spaces & Webhooks**: `omi_space` / `omi_space_member` (`OWNER` / `EDITOR` / `VIEWER`) scope both MySQL timelines and Qdrant semantic retrieval, while `WebhookDeliveryService` dispatches formatted summary & action-item cards to WeCom, Feishu (HMAC signed), DingTalk, Slack, and generic webhooks.
+- **Obsidian Bidirectional Sync**: `GET /v1/conversations/{id}/markdown` and `GET /v1/export/obsidian` export structured YAML frontmatter + checklist notes, while `POST /v1/import/markdown` syncs edited summaries and `- [x]` action-item states back to MySQL and Qdrant.
