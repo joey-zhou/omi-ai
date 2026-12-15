@@ -116,15 +116,18 @@ public class QdrantVectorClient {
     }
 
     public List<MemoryModels.MemoryMatch> search(long userId, float[] queryVector, int limit) {
+        return search(userId, null, queryVector, limit);
+    }
+
+    public List<MemoryModels.MemoryMatch> search(long userId, Long spaceId, float[] queryVector, int limit) {
         if (queryVector == null || queryVector.length == 0) {
             return List.of();
         }
         ensureCollection(queryVector.length);
 
-        Map<String, Object> filter = Map.of(
-                "must", List.of(Map.of(
-                        "key", "userId",
-                        "match", Map.of("value", userId))));
+        Map<String, Object> filter = spaceId != null
+                ? Map.of("must", List.of(Map.of("key", "spaceId", "match", Map.of("value", spaceId))))
+                : Map.of("must", List.of(Map.of("key", "userId", "match", Map.of("value", userId))));
         Map<String, Object> request = Map.of(
                 "vector", toFloatList(queryVector),
                 "limit", Math.max(1, limit),

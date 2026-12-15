@@ -179,9 +179,14 @@ public class OmiProperties {
         private int inferenceQueueCapacity = 64;
         private String sileroVadModelPath = "./models/silero_vad.onnx";
         private String speakerModelPath = "./models/eres2netv2_clean.onnx";
+        private String endpointModelPath = "./models/endpoint_clean.onnx";
+        private String separatorModelPath = "./models/separator_clean.onnx";
+        private String modelsManifestPath = "./models/manifest.json";
         private double speakerMatchThreshold = 0.65;
         private double speakerClusterThreshold = 0.58;
         private int speakerAsnormTopk = 20;
+        private double doaFusionWeight = 0.35;
+        private double doaSigmaDeg = 26.0;
         private float vadSpeechThreshold = 0.5f;
         private float vadEnergyThreshold = 0.015f;
         private long utteranceSilenceMs = 800L;
@@ -241,6 +246,46 @@ public class OmiProperties {
 
         public void setSpeakerAsnormTopk(int speakerAsnormTopk) {
             this.speakerAsnormTopk = speakerAsnormTopk;
+        }
+
+        public String getEndpointModelPath() {
+            return endpointModelPath;
+        }
+
+        public void setEndpointModelPath(String endpointModelPath) {
+            this.endpointModelPath = endpointModelPath;
+        }
+
+        public String getSeparatorModelPath() {
+            return separatorModelPath;
+        }
+
+        public void setSeparatorModelPath(String separatorModelPath) {
+            this.separatorModelPath = separatorModelPath;
+        }
+
+        public String getModelsManifestPath() {
+            return modelsManifestPath;
+        }
+
+        public void setModelsManifestPath(String modelsManifestPath) {
+            this.modelsManifestPath = modelsManifestPath;
+        }
+
+        public double getDoaFusionWeight() {
+            return doaFusionWeight;
+        }
+
+        public void setDoaFusionWeight(double doaFusionWeight) {
+            this.doaFusionWeight = doaFusionWeight;
+        }
+
+        public double getDoaSigmaDeg() {
+            return doaSigmaDeg;
+        }
+
+        public void setDoaSigmaDeg(double doaSigmaDeg) {
+            this.doaSigmaDeg = doaSigmaDeg;
         }
 
         public float getVadSpeechThreshold() {

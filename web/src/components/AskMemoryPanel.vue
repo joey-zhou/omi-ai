@@ -6,6 +6,7 @@ import { askMemories } from '../api/omiApi';
 
 const props = defineProps<{
   token: string;
+  spaceId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -26,7 +27,7 @@ async function submit(preset?: string) {
   loading.value = true;
   errorMsg.value = '';
   try {
-    latestResult.value = await askMemories(props.token, q, 5);
+    latestResult.value = await askMemories(props.token, q, 5, props.spaceId ?? null);
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : '检索记忆失败';
   } finally {

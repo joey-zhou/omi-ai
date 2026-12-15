@@ -59,16 +59,17 @@ public class OmiRestController {
     @GetMapping("/memories")
     public List<MemoryModels.MemoryMatch> listMemories(
             @RequestParam(name = "q", required = false) String query,
+            @RequestParam(name = "space_id", required = false) Long spaceId,
             @RequestParam(defaultValue = "10") int limit) {
         AuthUser user = AuthContext.requireUser();
-        return lifecycleService.listOrSearchMemories(user.userId(), query, limit);
+        return lifecycleService.listOrSearchMemories(user.userId(), spaceId, query, limit);
     }
 
     @PostMapping("/chat/ask")
     public MemoryModels.ChatAskResult askMemories(@Valid @RequestBody OmiProtocolDtos.ChatAskRequest request) {
         AuthUser user = AuthContext.requireUser();
         int topK = request.limit() == null ? 5 : Math.max(1, Math.min(request.limit(), 20));
-        return lifecycleService.askMemories(user.userId(), request.question(), topK);
+        return lifecycleService.askMemories(user.userId(), request.spaceId(), request.question(), topK);
     }
 
     @PostMapping(value = "/sync/audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

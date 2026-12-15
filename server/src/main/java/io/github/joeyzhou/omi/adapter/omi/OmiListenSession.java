@@ -4,6 +4,7 @@ import io.github.joeyzhou.omi.audio.AudioCodecNormalizer;
 import io.github.joeyzhou.omi.audio.SpeechUtterance;
 import io.github.joeyzhou.omi.audio.SpeechUtteranceBuffer;
 import io.github.joeyzhou.omi.audio.VoiceActivityDetector;
+import io.github.joeyzhou.omi.audio.speaker.SpatialSpeakerFusion;
 import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
 import io.github.joeyzhou.omi.memory.MemoryModels;
 import io.github.joeyzhou.omi.security.AuthUser;
@@ -15,6 +16,7 @@ import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 /**
  * Transport-agnostic {@code /v4/listen} session state machine managing per-connection decoding,
@@ -23,6 +25,7 @@ import java.util.function.Function;
 public class OmiListenSession {
 
     private final AuthUser user;
+    private final Long spaceId;
     private final String deviceId;
     private final String source;
     private final OmiCodec codec;
@@ -31,8 +34,9 @@ public class OmiListenSession {
 
     private final AudioCodecNormalizer.SessionDecoder decoder;
     private final SpeechUtteranceBuffer utteranceBuffer;
+    private final UnaryOperator<byte[]> speechEnhancer;
     private final BiFunction<byte[], String, String> transcriber;
-    private final Function<byte[], SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier;
+    private final BiFunction<byte[], Integer, SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier;
     private final Function<float[], String> embeddingSerializer;
     private final FinalizeHandler finalizeHandler;
     private final Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink;
@@ -43,6 +47,7 @@ public class OmiListenSession {
 
     private Instant conversationStartedAt;
     private long lastSpeechActivityMs;
+    private Integer latestDoaAngleDeg;
     private int nextSegmentSeq = 0;
     private boolean closed = false;
 
@@ -61,15 +66,16 @@ public class OmiListenSession {
             FinalizeHandler finalizeHandler,
             Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
             Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
-        this(user, deviceId, source, codec, channels, language, utteranceSilenceMs, conversationTimeoutMs,
-                normalizer, vadDetector, transcriber,
-                pcm -> new SpeakerDiarizationService.SpeakerAssignment(null, "Speaker A", new float[0], 0.0),
+        this(user, null, deviceId, source, codec, channels, language, utteranceSilenceMs, conversationTimeoutMs,
+                normalizer, vadDetector, UnaryOperator.identity(), transcriber,
+                (pcm, doa) -> new SpeakerDiarizationService.SpeakerAssignment(null, "Speaker A", new float[0], 0.0),
                 vec -> null,
                 finalizeHandler, segmentSink, eventSink);
     }
 
     public OmiListenSession(
             AuthUser user,
+            Long spaceId,
             String deviceId,
             String source,
             OmiCodec codec,
@@ -79,13 +85,15 @@ public class OmiListenSession {
             long conversationTimeoutMs,
             OmiAudioCodecNormalizer normalizer,
             VoiceActivityDetector vadDetector,
+            UnaryOperator<byte[]> speechEnhancer,
             BiFunction<byte[], String, String> transcriber,
-            Function<byte[], SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier,
+            BiFunction<byte[], Integer, SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier,
             Function<float[], String> embeddingSerializer,
             FinalizeHandler finalizeHandler,
             Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
             Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
         this.user = user;
+        this.spaceId = spaceId;
         this.deviceId = deviceId;
         this.source = source;
         this.codec = codec;
@@ -93,12 +101,20 @@ public class OmiListenSession {
         this.conversationTimeoutMs = Math.max(1_000L, conversationTimeoutMs);
         this.decoder = normalizer.newSessionDecoder(codec, channels);
         this.utteranceBuffer = new SpeechUtteranceBuffer(vadDetector.newSession(), utteranceSilenceMs);
+        this.speechEnhancer = speechEnhancer == null ? UnaryOperator.identity() : speechEnhancer;
         this.transcriber = transcriber;
         this.speakerIdentifier = speakerIdentifier;
         this.embeddingSerializer = embeddingSerializer;
         this.finalizeHandler = finalizeHandler;
         this.segmentSink = segmentSink;
         this.eventSink = eventSink;
+    }
+
+    /**
+     * Records the latest 360-degree Direction-of-Arrival angle reported by a conference-room mic array.
+     */
+    public synchronized void onDoaAngle(int angleDeg) {
+        this.latestDoaAngleDeg = SpatialSpeakerFusion.normalizeAngle(angleDeg);
     }
 
     public synchronized void onAudioFrame(byte[] rawPayload, long nowMs) {
@@ -185,12 +201,14 @@ public class OmiListenSession {
     }
 
     private void handleUtterance(SpeechUtterance utterance, long nowMs) {
-        String text = transcriber.apply(utterance.pcm16kMono(), language);
+        byte[] enhancedPcm = speechEnhancer.apply(utterance.pcm16kMono());
+        String text = transcriber.apply(enhancedPcm, language);
         if (text == null || text.isBlank()) {
             return;
         }
         String trimmed = text.trim();
-        SpeakerDiarizationService.SpeakerAssignment assignment = speakerIdentifier.apply(utterance.pcm16kMono());
+        Integer doa = latestDoaAngleDeg;
+        SpeakerDiarizationService.SpeakerAssignment assignment = speakerIdentifier.apply(enhancedPcm, doa);
         Long speakerId = assignment == null ? null : assignment.speakerId();
         String speakerLabel = (assignment == null || assignment.speakerLabel() == null || assignment.speakerLabel().isBlank())
                 ? "Speaker A"
@@ -208,7 +226,8 @@ public class OmiListenSession {
                 trimmed,
                 utterance.startMs(),
                 utterance.endMs(),
-                embeddingJson);
+                embeddingJson,
+                doa);
         activeSegments.add(draft);
         lastSpeechActivityMs = nowMs;
 
@@ -222,6 +241,7 @@ public class OmiListenSession {
                 utterance.endMs() / 1000.0,
                 utterance.startMs(),
                 utterance.endMs(),
+                doa,
                 Map.of());
         segmentSink.accept(List.of(dto));
     }
@@ -249,6 +269,7 @@ public class OmiListenSession {
 
         return new FinalizationSnapshot(
                 user.userId(),
+                spaceId,
                 deviceId,
                 source,
                 language,
@@ -267,6 +288,7 @@ public class OmiListenSession {
 
     public record FinalizationSnapshot(
             long userId,
+            Long spaceId,
             String deviceId,
             String source,
             String language,

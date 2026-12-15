@@ -14,6 +14,7 @@ export interface LoginResult {
 export interface ConversationSummary {
   id: number;
   userId: number;
+  spaceId: number | null;
   deviceId: string | null;
   source: string;
   language: string;
@@ -36,6 +37,51 @@ export interface TranscriptSegment {
   text: string;
   startMs: number;
   endMs: number;
+  doaAngleDeg: number | null;
+}
+
+export interface TeamSpace {
+  id: number;
+  name: string;
+  description: string;
+  ownerUserId: number;
+  myRole: 'OWNER' | 'EDITOR' | 'VIEWER';
+  memberCount: number;
+  conversationCount: number;
+  createdAt: string;
+}
+
+export interface SpaceMember {
+  spaceId: number;
+  userId: number;
+  username: string;
+  displayName: string;
+  role: 'OWNER' | 'EDITOR' | 'VIEWER';
+  joinedAt: string;
+}
+
+export interface WebhookItem {
+  id: number;
+  spaceId: number | null;
+  name: string;
+  platform: 'wecom' | 'feishu' | 'dingtalk' | 'slack' | 'generic';
+  endpointUrl: string;
+  hasSecret: boolean;
+  enabled: boolean;
+}
+
+export interface WebhookTestResult {
+  delivered: boolean;
+  httpStatus: number;
+  elapsedMs: number;
+  message: string;
+}
+
+export interface MarkdownImportResult {
+  conversationId: number;
+  action: 'CREATED' | 'UPDATED';
+  title: string;
+  syncedActionItems: number;
 }
 
 export interface ActionItem {
@@ -164,9 +210,10 @@ export async function register(
 
 export async function fetchWorkspaceConversations(
   token: string,
-  filters: { date?: string; deviceId?: string; q?: string } = {}
+  filters: { spaceId?: number | null; date?: string; deviceId?: string; q?: string } = {}
 ): Promise<{ conversations: ConversationSummary[]; devices: string[] }> {
   const params = new URLSearchParams({ limit: '50', offset: '0' });
+  if (filters.spaceId != null) params.set('space_id', String(filters.spaceId));
   if (filters.date) params.set('date', filters.date);
   if (filters.deviceId) params.set('device_id', filters.deviceId);
   if (filters.q) params.set('q', filters.q);
@@ -180,22 +227,28 @@ export async function fetchConversationDetail(
   return requestJson(`/v1/conversations/${conversationId}`, {}, token);
 }
 
-export async function searchMemories(token: string, query: string): Promise<MemoryMatch[]> {
+export async function searchMemories(
+  token: string,
+  query: string,
+  spaceId?: number | null
+): Promise<MemoryMatch[]> {
   const params = new URLSearchParams({ q: query, limit: '15' });
+  if (spaceId != null) params.set('space_id', String(spaceId));
   return requestJson(`/v1/memories?${params.toString()}`, {}, token);
 }
 
 export async function askMemories(
   token: string,
   question: string,
-  limit = 5
+  limit = 5,
+  spaceId?: number | null
 ): Promise<ChatAskResult> {
   return requestJson(
     '/v1/chat/ask',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, limit })
+      body: JSON.stringify({ question, limit, space_id: spaceId ?? null })
     },
     token
   );
@@ -271,6 +324,124 @@ export async function listConversationFrames(
   conversationId: number
 ): Promise<VisionFrame[]> {
   return requestJson(`/v1/conversations/${conversationId}/frames`, {}, token);
+}
+
+export async function listSpaces(token: string): Promise<TeamSpace[]> {
+  return requestJson('/v1/spaces', {}, token);
+}
+
+export async function createSpace(
+  token: string,
+  name: string,
+  description: string
+): Promise<TeamSpace> {
+  return requestJson(
+    '/v1/spaces',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, description })
+    },
+    token
+  );
+}
+
+export async function listSpaceMembers(token: string, spaceId: number): Promise<SpaceMember[]> {
+  return requestJson(`/v1/spaces/${spaceId}/members`, {}, token);
+}
+
+export async function upsertSpaceMember(
+  token: string,
+  spaceId: number,
+  username: string,
+  role: 'OWNER' | 'EDITOR' | 'VIEWER'
+): Promise<SpaceMember[]> {
+  return requestJson(
+    `/v1/spaces/${spaceId}/members`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, role })
+    },
+    token
+  );
+}
+
+export async function removeSpaceMember(token: string, spaceId: number, memberUserId: number): Promise<void> {
+  const resp = await fetch(`/v1/spaces/${spaceId}/members/${memberUserId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!resp.ok) {
+    throw new Error(`移除成员失败 (HTTP ${resp.status})`);
+  }
+}
+
+export async function assignConversationSpace(
+  token: string,
+  conversationId: number,
+  spaceId: number | null
+): Promise<ConversationSummary> {
+  return requestJson(
+    `/v1/conversations/${conversationId}/space`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ spaceId })
+    },
+    token
+  );
+}
+
+export async function listWebhooks(token: string, spaceId?: number | null): Promise<WebhookItem[]> {
+  const qs = spaceId != null ? `?space_id=${spaceId}` : '';
+  return requestJson(`/v1/webhooks${qs}`, {}, token);
+}
+
+export async function createWebhook(
+  token: string,
+  payload: {
+    spaceId: number | null;
+    name: string;
+    platform: 'wecom' | 'feishu' | 'dingtalk' | 'slack' | 'generic';
+    endpointUrl: string;
+    secret: string;
+  }
+): Promise<WebhookItem> {
+  return requestJson(
+    '/v1/webhooks',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    },
+    token
+  );
+}
+
+export async function deleteWebhook(token: string, id: number): Promise<void> {
+  const resp = await fetch(`/v1/webhooks/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!resp.ok) {
+    throw new Error(`删除 Webhook 失败 (HTTP ${resp.status})`);
+  }
+}
+
+export async function testWebhook(token: string, id: number): Promise<WebhookTestResult> {
+  return requestJson(`/v1/webhooks/${id}/test`, { method: 'POST' }, token);
+}
+
+export async function importObsidianMarkdown(
+  token: string,
+  file: File,
+  spaceId?: number | null
+): Promise<MarkdownImportResult> {
+  const form = new FormData();
+  form.append('file', file);
+  const qs = spaceId != null ? `?space_id=${spaceId}` : '';
+  return requestJson(`/v1/import/markdown${qs}`, { method: 'POST', body: form }, token);
 }
 
 export function buildAuthorizedUrl(path: string, token: string): string {

@@ -27,7 +27,22 @@ public final class OmiProtocolDtos {
             double end,
             @JsonProperty("start_ms") long startMs,
             @JsonProperty("end_ms") long endMs,
+            @JsonProperty("doa_angle_deg") Integer doaAngleDeg,
             Map<String, String> translations) {
+
+        public TranscriptSegmentDto(
+                String id,
+                String text,
+                String speaker,
+                int speakerId,
+                boolean isUser,
+                double start,
+                double end,
+                long startMs,
+                long endMs,
+                Map<String, String> translations) {
+            this(id, text, speaker, speakerId, isUser, start, end, startMs, endMs, null, translations);
+        }
     }
 
     /**
@@ -42,7 +57,8 @@ public final class OmiProtocolDtos {
 
     public record ChatAskRequest(
             @NotBlank String question,
-            Integer limit) {
+            Integer limit,
+            @JsonProperty("space_id") Long spaceId) {
     }
 
     public record OfflineSyncJsonRequest(

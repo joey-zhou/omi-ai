@@ -68,9 +68,14 @@ omi:
     inference-queue-capacity: ${OMI_INFERENCE_QUEUE_CAPACITY:64}
     silero-vad-model-path: ${OMI_SILERO_VAD_MODEL_PATH:./models/silero_vad.onnx}
     speaker-model-path: ${OMI_SPEAKER_MODEL_PATH:./models/eres2netv2_clean.onnx}
+    endpoint-model-path: ${OMI_ENDPOINT_MODEL_PATH:./models/endpoint_clean.onnx}
+    separator-model-path: ${OMI_SEPARATOR_MODEL_PATH:./models/separator_clean.onnx}
+    models-manifest-path: ${OMI_MODELS_MANIFEST_PATH:./models/manifest.json}
     speaker-match-threshold: ${OMI_SPEAKER_MATCH_THRESHOLD:0.65}
     speaker-cluster-threshold: ${OMI_SPEAKER_CLUSTER_THRESHOLD:0.58}
     speaker-asnorm-topk: ${OMI_SPEAKER_ASNORM_TOPK:20}
+    doa-fusion-weight: ${OMI_DOA_FUSION_WEIGHT:0.35}
+    doa-sigma-deg: ${OMI_DOA_SIGMA_DEG:26.0}
     vad-speech-threshold: ${OMI_VAD_SPEECH_THRESHOLD:0.5}
     vad-energy-threshold: ${OMI_VAD_ENERGY_THRESHOLD:0.015}
     utterance-silence-ms: ${OMI_UTTERANCE_SILENCE_MS:800}

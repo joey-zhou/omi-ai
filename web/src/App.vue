@@ -3,14 +3,19 @@ import { computed, onMounted, ref } from 'vue';
 import zhCN from 'ant-design-vue/es/locale/zh_CN';
 import { message } from 'ant-design-vue';
 import {
+  BellOutlined,
   CameraOutlined,
   CheckSquareOutlined,
   ClockCircleOutlined,
+  CompassOutlined,
+  DownloadOutlined,
   EditOutlined,
   LogoutOutlined,
   ReloadOutlined,
   SearchOutlined,
   SoundOutlined,
+  TeamOutlined,
+  UploadOutlined,
   UserOutlined
 } from '@ant-design/icons-vue';
 import type {
@@ -22,16 +27,20 @@ import type {
   LoginResult,
   MemoryMatch,
   SpeakerSummary,
+  TeamSpace,
   TranscriptSegment,
   VisionFrame
 } from './api/omiApi';
 import {
+  assignConversationSpace,
   buildAuthorizedUrl,
   clearStoredSession,
   fetchConversationDetail,
   fetchWorkspaceConversations,
+  importObsidianMarkdown,
   listAttachments,
   listConversationFrames,
+  listSpaces,
   listSpeakers,
   loadStoredSession,
   renameSpeaker,
@@ -43,6 +52,7 @@ import AskMemoryPanel from './components/AskMemoryPanel.vue';
 import LoginView from './components/LoginView.vue';
 import PdfPreviewPanel from './components/PdfPreviewPanel.vue';
 import WaveformPlayer from './components/WaveformPlayer.vue';
+import WorkspaceExtrasModal from './components/WorkspaceExtrasModal.vue';
 
 const session = loadStoredSession();
 const token = ref(session.token);
@@ -77,6 +87,13 @@ const renameRetroactive = ref(true);
 const renaming = ref(false);
 
 const previewFrame = ref<VisionFrame | null>(null);
+
+const spaces = ref<TeamSpace[]>([]);
+const activeSpaceId = ref<number | null>(null);
+const spaceModalOpen = ref(false);
+const webhookModalOpen = ref(false);
+const mdImportRef = ref<HTMLInputElement | null>(null);
+const importingMd = ref(false);
 
 const speakerPalette = [
   { bg: '#e0ecff', fg: '#1d4ed8' },
@@ -183,6 +200,7 @@ async function loadTimeline(keepSelection = true) {
   loadingList.value = true;
   try {
     const res = await fetchWorkspaceConversations(token.value, {
+      spaceId: activeSpaceId.value,
       date: filterDate.value || undefined,
       deviceId: filterDevice.value || undefined,
       q: filterKeyword.value.trim() || undefined
@@ -216,8 +234,84 @@ async function loadKnownSpeakers() {
   }
 }
 
+async function loadSpaces() {
+  if (!token.value) return;
+  try {
+    spaces.value = await listSpaces(token.value);
+  } catch {
+    // Non-blocking team space list
+  }
+}
+
 async function loadWorkspace() {
-  await Promise.all([loadTimeline(false), loadKnownSpeakers()]);
+  await Promise.all([loadSpaces(), loadTimeline(false), loadKnownSpeakers()]);
+}
+
+function onSpaceSwitch(val: number | string | null) {
+  activeSpaceId.value = val === '' || val == null ? null : Number(val);
+  semanticResults.value = [];
+  void loadTimeline(false);
+}
+
+async function onSpacesChanged(selectId?: number) {
+  await loadSpaces();
+  if (selectId != null) {
+    activeSpaceId.value = selectId;
+    await loadTimeline(false);
+  }
+}
+
+async function onAssignConvSpace(val: number | string | null) {
+  if (!detail.value || !token.value) return;
+  const target = val === '' || val == null ? null : Number(val);
+  try {
+    const updated = await assignConversationSpace(token.value, detail.value.conversation.id, target);
+    detail.value.conversation.spaceId = updated.spaceId;
+    message.success(target == null ? '已移回个人空间' : '已同步至所选团队空间');
+    await Promise.all([loadSpaces(), loadTimeline(true)]);
+  } catch (err) {
+    handleAuthFailure(err);
+  }
+}
+
+function downloadObsidianVault() {
+  if (!token.value) return;
+  const path =
+    activeSpaceId.value != null
+      ? `/v1/export/obsidian?space_id=${activeSpaceId.value}`
+      : '/v1/export/obsidian';
+  window.open(buildAuthorizedUrl(path, token.value), '_blank');
+}
+
+function downloadSingleMarkdown() {
+  if (!detail.value || !token.value) return;
+  window.open(buildAuthorizedUrl(`/v1/conversations/${detail.value.conversation.id}/markdown`, token.value), '_blank');
+}
+
+function triggerMdImport() {
+  mdImportRef.value?.click();
+}
+
+async function onMdPicked(evt: Event) {
+  const input = evt.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !token.value) return;
+  importingMd.value = true;
+  try {
+    const res = await importObsidianMarkdown(token.value, file, activeSpaceId.value);
+    message.success(
+      res.action === 'UPDATED'
+        ? `已双向回写笔记「${res.title}」（同步待办 ${res.syncedActionItems} 条）`
+        : `已导入 Obsidian 笔记「${res.title}」`
+    );
+    await loadTimeline(false);
+    await selectConversation(res.conversationId);
+  } catch (err) {
+    handleAuthFailure(err);
+  } finally {
+    importingMd.value = false;
+  }
 }
 
 async function selectConversation(conversationId: number) {
@@ -253,7 +347,7 @@ async function runSemanticSearch() {
   if (!q || !token.value) return;
   searchingMemory.value = true;
   try {
-    semanticResults.value = await searchMemories(token.value, q);
+    semanticResults.value = await searchMemories(token.value, q, activeSpaceId.value);
   } catch (err) {
     handleAuthFailure(err);
   } finally {
@@ -349,10 +443,37 @@ onMounted(() => {
         <div class="omi-brand">
           <div class="omi-brand-badge">O</div>
           <span>Omi AI 记忆工作台</span>
-          <span class="topbar-badge">私有自托管</span>
+          <a-select
+            :value="activeSpaceId ?? ''"
+            size="small"
+            style="width: 158px; margin-left: 6px"
+            @change="onSpaceSwitch"
+          >
+            <a-select-option value="">个人私有空间</a-select-option>
+            <a-select-option v-for="sp in spaces" :key="sp.id" :value="sp.id">
+              {{ sp.name }} ({{ sp.conversationCount }})
+            </a-select-option>
+          </a-select>
         </div>
 
         <div class="topbar-actions">
+          <a-button size="small" @click="spaceModalOpen = true">
+            <template #icon><TeamOutlined /></template>
+            团队空间
+          </a-button>
+          <a-button size="small" @click="webhookModalOpen = true">
+            <template #icon><BellOutlined /></template>
+            Webhook
+          </a-button>
+          <a-button size="small" @click="downloadObsidianVault">
+            <template #icon><DownloadOutlined /></template>
+            导出 Vault
+          </a-button>
+          <a-button size="small" :loading="importingMd" @click="triggerMdImport">
+            <template #icon><UploadOutlined /></template>
+            导入 MD
+          </a-button>
+          <input ref="mdImportRef" type="file" accept=".md,text/markdown,text/plain" style="display: none" @change="onMdPicked" />
           <a-button size="small" @click="loadWorkspace">
             <template #icon><ReloadOutlined /></template>
             刷新
@@ -499,9 +620,28 @@ onMounted(() => {
                   <span>设备：{{ detail.conversation.deviceId || detail.conversation.source }}</span>
                 </div>
               </div>
-              <a-button size="small" :loading="loadingDetail" @click="selectConversation(detail.conversation.id)">
-                <template #icon><ReloadOutlined /></template>
-              </a-button>
+              <div class="center-header-actions">
+                <a-select
+                  v-if="spaces.length > 0"
+                  :value="detail.conversation.spaceId ?? ''"
+                  size="small"
+                  style="width: 126px"
+                  title="归属知识空间"
+                  @change="onAssignConvSpace"
+                >
+                  <a-select-option value="">仅个人可见</a-select-option>
+                  <a-select-option v-for="sp in spaces" :key="sp.id" :value="sp.id">
+                    {{ sp.name }}
+                  </a-select-option>
+                </a-select>
+                <a-button size="small" title="导出 Obsidian Markdown" @click="downloadSingleMarkdown">
+                  <template #icon><DownloadOutlined /></template>
+                  MD
+                </a-button>
+                <a-button size="small" :loading="loadingDetail" @click="selectConversation(detail.conversation.id)">
+                  <template #icon><ReloadOutlined /></template>
+                </a-button>
+              </div>
             </div>
 
             <div class="center-top-stack">
@@ -554,18 +694,23 @@ onMounted(() => {
                 @click="seekSegment(seg)"
               >
                 <div class="seg-head">
-                  <button
-                    class="omi-speaker-chip"
-                    :style="{
-                      background: speakerColor(seg.speakerLabel).bg,
-                      color: speakerColor(seg.speakerLabel).fg
-                    }"
-                    title="点击修改说话人名称并回写历史片段"
-                    @click.stop="openRenameModal(seg.speakerLabel)"
-                  >
-                    {{ seg.speakerLabel }}
-                    <EditOutlined style="font-size: 10px" />
-                  </button>
+                  <div class="seg-head-left">
+                    <button
+                      class="omi-speaker-chip"
+                      :style="{
+                        background: speakerColor(seg.speakerLabel).bg,
+                        color: speakerColor(seg.speakerLabel).fg
+                      }"
+                      title="点击修改说话人名称并回写历史片段"
+                      @click.stop="openRenameModal(seg.speakerLabel)"
+                    >
+                      {{ seg.speakerLabel }}
+                      <EditOutlined style="font-size: 10px" />
+                    </button>
+                    <span v-if="seg.doaAngleDeg != null" class="doa-pill" title="ReSpeaker XVF3800 360° 空间声源方位角">
+                      <CompassOutlined /> {{ seg.doaAngleDeg }}°
+                    </span>
+                  </div>
                   <span class="seg-time">{{ formatMsClock(seg.startMs) }} - {{ formatMsClock(seg.endMs) }}</span>
                 </div>
                 <div class="seg-text">{{ seg.text }}</div>
@@ -578,7 +723,7 @@ onMounted(() => {
             <div class="center-empty-sub">支持点击任意字幕跳转原声波形、修改说话人声纹名称与预览会议 PDF</div>
           </div>
 
-          <AskMemoryPanel :token="token" @open-conversation="selectConversation" />
+          <AskMemoryPanel :token="token" :space-id="activeSpaceId" @open-conversation="selectConversation" />
         </section>
 
         <!-- Right Column: AI Summary, Action Items, Apache PDFBox + PDF.js Preview -->
@@ -667,6 +812,18 @@ onMounted(() => {
           </a-checkbox>
         </div>
       </a-modal>
+
+      <!-- Team Spaces & Enterprise Webhook Modals -->
+      <WorkspaceExtrasModal
+        :token="token"
+        :spaces="spaces"
+        :active-space-id="activeSpaceId"
+        :space-modal-open="spaceModalOpen"
+        :webhook-modal-open="webhookModalOpen"
+        @update:space-modal-open="(v) => (spaceModalOpen = v)"
+        @update:webhook-modal-open="(v) => (webhookModalOpen = v)"
+        @spaces-changed="onSpacesChanged"
+      />
 
       <!-- Omi Glass Frame Lightbox Modal -->
       <a-modal
@@ -932,6 +1089,31 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 6px;
+}
+
+.seg-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.doa-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.center-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .seg-time {

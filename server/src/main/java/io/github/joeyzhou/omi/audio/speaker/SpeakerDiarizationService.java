@@ -44,6 +44,8 @@ public class SpeakerDiarizationService {
                 properties.getAudio().getSpeakerMatchThreshold(),
                 properties.getAudio().getSpeakerClusterThreshold(),
                 properties.getAudio().getSpeakerAsnormTopk(),
+                properties.getAudio().getDoaFusionWeight(),
+                properties.getAudio().getDoaSigmaDeg(),
                 extractor);
     }
 
@@ -178,6 +180,8 @@ public class SpeakerDiarizationService {
         private final double matchThreshold;
         private final double clusterThreshold;
         private final int asNormTopK;
+        private final double doaFusionWeight;
+        private final double doaSigmaDeg;
         private final SpeakerEmbeddingExtractor extractor;
         private final List<AnonymousCluster> anonymousClusters = new ArrayList<>();
 
@@ -187,23 +191,45 @@ public class SpeakerDiarizationService {
                 double clusterThreshold,
                 int asNormTopK,
                 SpeakerEmbeddingExtractor extractor) {
+            this(knownProfiles, matchThreshold, clusterThreshold, asNormTopK, 0.35, 26.0, extractor);
+        }
+
+        public DiarizationSession(
+                List<SpeakerProfileRepository.SpeakerProfile> knownProfiles,
+                double matchThreshold,
+                double clusterThreshold,
+                int asNormTopK,
+                double doaFusionWeight,
+                double doaSigmaDeg,
+                SpeakerEmbeddingExtractor extractor) {
             this.knownProfiles = knownProfiles == null ? List.of() : List.copyOf(knownProfiles);
             this.cohort = SpeakerProfileRepository.extractVectors(this.knownProfiles);
             this.matchThreshold = matchThreshold;
             this.clusterThreshold = clusterThreshold;
             this.asNormTopK = asNormTopK;
+            this.doaFusionWeight = doaFusionWeight;
+            this.doaSigmaDeg = doaSigmaDeg;
             this.extractor = extractor;
         }
 
         public synchronized SpeakerAssignment assignFromAudio(byte[] pcm16kMono) {
+            return assignFromAudio(pcm16kMono, null);
+        }
+
+        public synchronized SpeakerAssignment assignFromAudio(byte[] pcm16kMono, Integer doaAngleDeg) {
             float[] embedding = extractor == null ? new float[0] : extractor.extract(pcm16kMono);
-            return assignEmbedding(embedding);
+            return assignEmbedding(embedding, doaAngleDeg);
         }
 
         public synchronized SpeakerAssignment assignEmbedding(float[] rawEmbedding) {
+            return assignEmbedding(rawEmbedding, null);
+        }
+
+        public synchronized SpeakerAssignment assignEmbedding(float[] rawEmbedding, Integer rawDoaAngleDeg) {
             if (rawEmbedding == null || rawEmbedding.length == 0) {
                 return new SpeakerAssignment(null, "Speaker A", new float[0], 0.0);
             }
+            Integer doaAngle = rawDoaAngleDeg == null ? null : SpatialSpeakerFusion.normalizeAngle(rawDoaAngleDeg);
             float[] embedding = SpeakerScorer.l2Normalize(rawEmbedding);
 
             SpeakerProfileRepository.SpeakerProfile bestKnown = null;
@@ -226,9 +252,11 @@ public class SpeakerDiarizationService {
             AnonymousCluster bestCluster = null;
             double bestClusterScore = -1.0;
             for (AnonymousCluster cluster : anonymousClusters) {
-                double score = SpeakerScorer.cosineSimilarity(cluster.centroid, embedding);
-                if (score > bestClusterScore) {
-                    bestClusterScore = score;
+                double voiceScore = SpeakerScorer.cosineSimilarity(cluster.centroid, embedding);
+                double fused = SpatialSpeakerFusion.fuseVoiceAndDoa(
+                        voiceScore, cluster.meanAngleDeg(), doaAngle, doaFusionWeight, doaSigmaDeg);
+                if (fused > bestClusterScore) {
+                    bestClusterScore = fused;
                     bestCluster = cluster;
                 }
             }
@@ -236,11 +264,14 @@ public class SpeakerDiarizationService {
                 bestCluster.centroid = SpeakerScorer.mergeCentroid(
                         bestCluster.centroid, bestCluster.sampleCount, embedding);
                 bestCluster.sampleCount++;
+                if (doaAngle != null) {
+                    bestCluster.addAngle(doaAngle);
+                }
                 return new SpeakerAssignment(null, bestCluster.label, embedding, bestClusterScore);
             }
 
             String label = nextAnonymousLabel(anonymousClusters.size());
-            anonymousClusters.add(new AnonymousCluster(label, embedding));
+            anonymousClusters.add(new AnonymousCluster(label, embedding, doaAngle));
             return new SpeakerAssignment(null, label, embedding, 1.0);
         }
 
@@ -255,10 +286,31 @@ public class SpeakerDiarizationService {
             final String label;
             float[] centroid;
             int sampleCount = 1;
+            double sinSum = 0.0;
+            double cosSum = 0.0;
+            int angleCount = 0;
 
-            AnonymousCluster(String label, float[] initial) {
+            AnonymousCluster(String label, float[] initial, Integer initialAngleDeg) {
                 this.label = label;
                 this.centroid = initial;
+                if (initialAngleDeg != null) {
+                    addAngle(initialAngleDeg);
+                }
+            }
+
+            void addAngle(int deg) {
+                double rad = Math.toRadians(deg);
+                sinSum += Math.sin(rad);
+                cosSum += Math.cos(rad);
+                angleCount++;
+            }
+
+            Double meanAngleDeg() {
+                if (angleCount == 0) {
+                    return null;
+                }
+                double deg = Math.toDegrees(Math.atan2(sinSum, cosSum));
+                return deg < 0 ? deg + 360.0 : deg;
             }
         }
     }

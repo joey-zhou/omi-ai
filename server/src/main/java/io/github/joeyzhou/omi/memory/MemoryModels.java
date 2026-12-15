@@ -14,6 +14,7 @@ public final class MemoryModels {
     public record ConversationSummary(
             long id,
             long userId,
+            Long spaceId,
             String deviceId,
             String source,
             String language,
@@ -24,6 +25,22 @@ public final class MemoryModels {
             long durationMs,
             Instant startedAt,
             Instant endedAt) {
+
+        public ConversationSummary(
+                long id,
+                long userId,
+                String deviceId,
+                String source,
+                String language,
+                String title,
+                String summary,
+                String status,
+                String audioPath,
+                long durationMs,
+                Instant startedAt,
+                Instant endedAt) {
+            this(id, userId, null, deviceId, source, language, title, summary, status, audioPath, durationMs, startedAt, endedAt);
+        }
     }
 
     public record TranscriptSegment(
@@ -35,7 +52,21 @@ public final class MemoryModels {
             boolean isUser,
             String text,
             long startMs,
-            long endMs) {
+            long endMs,
+            Integer doaAngleDeg) {
+
+        public TranscriptSegment(
+                long id,
+                long conversationId,
+                int seqNo,
+                Long speakerId,
+                String speakerLabel,
+                boolean isUser,
+                String text,
+                long startMs,
+                long endMs) {
+            this(id, conversationId, seqNo, speakerId, speakerLabel, isUser, text, startMs, endMs, null);
+        }
     }
 
     public record DraftSegment(
@@ -46,7 +77,8 @@ public final class MemoryModels {
             String text,
             long startMs,
             long endMs,
-            String embeddingJson) {
+            String embeddingJson,
+            Integer doaAngleDeg) {
 
         public DraftSegment(
                 int seqNo,
@@ -56,7 +88,19 @@ public final class MemoryModels {
                 String text,
                 long startMs,
                 long endMs) {
-            this(seqNo, speakerId, speakerLabel, isUser, text, startMs, endMs, null);
+            this(seqNo, speakerId, speakerLabel, isUser, text, startMs, endMs, null, null);
+        }
+
+        public DraftSegment(
+                int seqNo,
+                Long speakerId,
+                String speakerLabel,
+                boolean isUser,
+                String text,
+                long startMs,
+                long endMs,
+                String embeddingJson) {
+            this(seqNo, speakerId, speakerLabel, isUser, text, startMs, endMs, embeddingJson, null);
         }
     }
 

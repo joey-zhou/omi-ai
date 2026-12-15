@@ -1,10 +1,12 @@
 package io.github.joeyzhou.omi.workspace;
 
+import io.github.joeyzhou.omi.audio.model.CleanRoomModelRegistry;
 import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
 import io.github.joeyzhou.omi.memory.MemoryModels;
 import io.github.joeyzhou.omi.memory.MemoryRepository;
 import io.github.joeyzhou.omi.security.AuthContext;
 import io.github.joeyzhou.omi.security.AuthUser;
+import io.github.joeyzhou.omi.space.TeamSpaceService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.io.IOException;
@@ -45,27 +47,43 @@ public class WorkspaceController {
     private final MemoryRepository memoryRepository;
     private final SpeakerDiarizationService diarizationService;
     private final PdfAttachmentService pdfAttachmentService;
+    private final TeamSpaceService teamSpaceService;
+    private final CleanRoomModelRegistry cleanRoomModelRegistry;
 
     public WorkspaceController(
             MemoryRepository memoryRepository,
             SpeakerDiarizationService diarizationService,
-            PdfAttachmentService pdfAttachmentService) {
+            PdfAttachmentService pdfAttachmentService,
+            TeamSpaceService teamSpaceService,
+            CleanRoomModelRegistry cleanRoomModelRegistry) {
         this.memoryRepository = memoryRepository;
         this.diarizationService = diarizationService;
         this.pdfAttachmentService = pdfAttachmentService;
+        this.teamSpaceService = teamSpaceService;
+        this.cleanRoomModelRegistry = cleanRoomModelRegistry;
+    }
+
+    @GetMapping("/models/status")
+    public List<CleanRoomModelRegistry.ModelPackStatus> listCleanRoomModels() {
+        AuthContext.requireUser();
+        return cleanRoomModelRegistry.inspectModels();
     }
 
     @GetMapping("/workspace/conversations")
     public WorkspaceTimelineResponse listFilteredConversations(
+            @RequestParam(name = "space_id", required = false) Long spaceId,
             @RequestParam(required = false) String date,
             @RequestParam(name = "device_id", required = false) String deviceId,
             @RequestParam(name = "q", required = false) String keyword,
             @RequestParam(defaultValue = "40") int limit,
             @RequestParam(defaultValue = "0") int offset) {
         AuthUser user = AuthContext.requireUser();
+        if (spaceId != null) {
+            teamSpaceService.requireRead(user.userId(), spaceId);
+        }
         List<MemoryModels.ConversationSummary> items = memoryRepository.listConversationsFiltered(
-                user.userId(), date, deviceId, keyword, limit, offset);
-        List<String> devices = memoryRepository.listDistinctDevices(user.userId());
+                user.userId(), spaceId, date, deviceId, keyword, limit, offset);
+        List<String> devices = memoryRepository.listDistinctDevices(user.userId(), spaceId);
         return new WorkspaceTimelineResponse(items, devices);
     }
 
@@ -74,7 +92,7 @@ public class WorkspaceController {
             @PathVariable long id,
             @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader) throws IOException {
         AuthUser user = AuthContext.requireUser();
-        MemoryModels.ConversationDetail detail = memoryRepository.findConversationDetail(user.userId(), id)
+        MemoryModels.ConversationDetail detail = teamSpaceService.findReadableConversation(user.userId(), id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
         String audioPath = detail.conversation().audioPath();
         if (audioPath == null || audioPath.isBlank()) {
@@ -123,7 +141,10 @@ public class WorkspaceController {
             @PathVariable long id,
             @RequestBody ActionItemUpdateRequest request) {
         AuthUser user = AuthContext.requireUser();
-        return memoryRepository.updateActionItemCompleted(user.userId(), id, request.completed())
+        MemoryModels.ActionItem existing = memoryRepository.findActionItemById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Action item not found"));
+        teamSpaceService.requireEditableConversation(user.userId(), existing.conversationId());
+        return memoryRepository.updateActionItemCompletedById(id, request.completed())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Action item not found"));
     }
 

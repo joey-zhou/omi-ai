@@ -1,12 +1,14 @@
 package io.github.joeyzhou.omi.adapter.omi;
 
 import io.github.joeyzhou.omi.audio.AsrRouter;
+import io.github.joeyzhou.omi.audio.SpeechSeparationProcessor;
 import io.github.joeyzhou.omi.audio.VoiceActivityDetector;
 import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
 import io.github.joeyzhou.omi.audio.speaker.SpeakerProfileRepository;
 import io.github.joeyzhou.omi.config.OmiProperties;
 import io.github.joeyzhou.omi.memory.ConversationLifecycleService;
 import io.github.joeyzhou.omi.security.AuthUser;
+import io.github.joeyzhou.omi.space.TeamSpaceService;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Map;
@@ -40,10 +42,12 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
 
     private final OmiAudioCodecNormalizer codecNormalizer;
     private final VoiceActivityDetector vadDetector;
+    private final SpeechSeparationProcessor speechSeparator;
     private final AsrRouter asrRouter;
     private final SpeakerDiarizationService diarizationService;
     private final SpeakerProfileRepository speakerProfileRepository;
     private final ConversationLifecycleService lifecycleService;
+    private final TeamSpaceService teamSpaceService;
     private final OmiProperties properties;
     private final ObjectMapper objectMapper;
 
@@ -53,18 +57,22 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
     public OmiListenWebSocketHandler(
             OmiAudioCodecNormalizer codecNormalizer,
             VoiceActivityDetector vadDetector,
+            SpeechSeparationProcessor speechSeparator,
             AsrRouter asrRouter,
             SpeakerDiarizationService diarizationService,
             SpeakerProfileRepository speakerProfileRepository,
             ConversationLifecycleService lifecycleService,
+            TeamSpaceService teamSpaceService,
             OmiProperties properties,
             ObjectMapper objectMapper) {
         this.codecNormalizer = codecNormalizer;
         this.vadDetector = vadDetector;
+        this.speechSeparator = speechSeparator;
         this.asrRouter = asrRouter;
         this.diarizationService = diarizationService;
         this.speakerProfileRepository = speakerProfileRepository;
         this.lifecycleService = lifecycleService;
+        this.teamSpaceService = teamSpaceService;
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
@@ -95,6 +103,16 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
         String source = params.getOrDefault("source", "mobile");
         String language = params.getOrDefault("language", "zh");
         String deviceId = params.getOrDefault("device_id", params.getOrDefault("uid", "omi-" + user.userId()));
+        Long spaceId = parseNullableLong(params.get("space_id"));
+        if (spaceId != null) {
+            try {
+                teamSpaceService.requireEdit(user.userId(), spaceId);
+            } catch (RuntimeException ex) {
+                log.warn("Rejecting /v4/listen session {} due to forbidden space_id={}", rawSession.getId(), spaceId);
+                closeQuietly(rawSession, CloseStatus.POLICY_VIOLATION);
+                return;
+            }
+        }
         long timeoutSec = parseLong(
                 params.get("conversation_timeout"),
                 properties.getAudio().getConversationSilenceTimeoutSec());
@@ -107,6 +125,7 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
 
         OmiListenSession listenSession = new OmiListenSession(
                 user,
+                spaceId,
                 deviceId,
                 source,
                 codec,
@@ -116,11 +135,13 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
                 timeoutSec * 1000L,
                 codecNormalizer,
                 vadDetector,
+                speechSeparator::enhanceUtterance,
                 asrRouter::transcribe,
                 speakerSession::assignFromAudio,
                 speakerProfileRepository::serializeEmbedding,
                 snapshot -> lifecycleService.finalizeConversation(
                         snapshot.userId(),
+                        snapshot.spaceId(),
                         snapshot.deviceId(),
                         snapshot.source(),
                         snapshot.language(),
@@ -163,6 +184,8 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
             String type = node.path("type").asText("");
             if ("ping".equalsIgnoreCase(type)) {
                 sendJson(active.wsSession(), new OmiProtocolDtos.ListenEventDto("pong", null, null));
+            } else if ("doa".equalsIgnoreCase(type) && node.has("angle_deg")) {
+                active.listenSession().onDoaAngle(node.path("angle_deg").asInt(0));
             } else if ("finalize".equalsIgnoreCase(type)) {
                 asyncFinalizer.submit(() -> active.listenSession().finalizeActiveConversation(System.currentTimeMillis()));
             }
@@ -241,6 +264,17 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
             return Long.parseLong(raw.trim());
         } catch (NumberFormatException ex) {
             return fallback;
+        }
+    }
+
+    private Long parseNullableLong(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
 

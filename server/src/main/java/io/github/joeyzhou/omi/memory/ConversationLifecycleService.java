@@ -1,6 +1,9 @@
 package io.github.joeyzhou.omi.memory;
 
 import io.github.joeyzhou.omi.audio.AudioStorageService;
+import io.github.joeyzhou.omi.space.TeamSpaceService;
+import io.github.joeyzhou.omi.webhook.WebhookCardFormatter;
+import io.github.joeyzhou.omi.webhook.WebhookDeliveryService;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,16 +28,22 @@ public class ConversationLifecycleService {
     private final AudioStorageService audioStorageService;
     private final OmiAiGateway aiGateway;
     private final QdrantVectorClient qdrantClient;
+    private final TeamSpaceService teamSpaceService;
+    private final WebhookDeliveryService webhookDeliveryService;
 
     public ConversationLifecycleService(
             MemoryRepository memoryRepository,
             AudioStorageService audioStorageService,
             OmiAiGateway aiGateway,
-            QdrantVectorClient qdrantClient) {
+            QdrantVectorClient qdrantClient,
+            TeamSpaceService teamSpaceService,
+            WebhookDeliveryService webhookDeliveryService) {
         this.memoryRepository = memoryRepository;
         this.audioStorageService = audioStorageService;
         this.aiGateway = aiGateway;
         this.qdrantClient = qdrantClient;
+        this.teamSpaceService = teamSpaceService;
+        this.webhookDeliveryService = webhookDeliveryService;
     }
 
     public long finalizeConversation(
@@ -46,9 +55,22 @@ public class ConversationLifecycleService {
             long durationMs,
             byte[] fullPcm16kMono,
             List<MemoryModels.DraftSegment> segments) {
+        return finalizeConversation(userId, null, deviceId, source, language, startedAt, durationMs, fullPcm16kMono, segments);
+    }
+
+    public long finalizeConversation(
+            long userId,
+            Long spaceId,
+            String deviceId,
+            String source,
+            String language,
+            Instant startedAt,
+            long durationMs,
+            byte[] fullPcm16kMono,
+            List<MemoryModels.DraftSegment> segments) {
         Instant now = Instant.now();
         long conversationId = memoryRepository.createConversation(
-                userId, deviceId, source, language, "PROCESSING", startedAt);
+                userId, spaceId, deviceId, source, language, "PROCESSING", startedAt);
 
         String audioPath = audioStorageService.saveConversationWav(userId, conversationId, fullPcm16kMono);
         List<MemoryModels.TranscriptSegment> savedSegments = memoryRepository.insertSegments(
@@ -69,9 +91,18 @@ public class ConversationLifecycleService {
                 now);
         memoryRepository.insertActionItems(conversationId, userId, extraction.actionItems());
 
-        indexConversationVectors(userId, conversationId, extraction, savedSegments, now.getEpochSecond());
-        log.info("Finalized conversation id={} user={} segments={} durationMs={}",
-                conversationId, userId, savedSegments.size(), durationMs);
+        indexConversationVectors(userId, spaceId, conversationId, extraction, savedSegments, now.getEpochSecond());
+        webhookDeliveryService.dispatchConversationAsync(
+                userId,
+                spaceId,
+                new WebhookCardFormatter.CardPayload(
+                        conversationId,
+                        extraction.title(),
+                        extraction.summary(),
+                        deviceId == null || deviceId.isBlank() ? source : deviceId,
+                        extraction.actionItems()));
+        log.info("Finalized conversation id={} user={} spaceId={} segments={} durationMs={}",
+                conversationId, userId, spaceId, savedSegments.size(), durationMs);
         return conversationId;
     }
 
@@ -80,25 +111,40 @@ public class ConversationLifecycleService {
     }
 
     public Optional<MemoryModels.ConversationDetail> getConversationDetail(long userId, long conversationId) {
-        return memoryRepository.findConversationDetail(userId, conversationId);
+        return teamSpaceService.findReadableConversation(userId, conversationId);
     }
 
     public List<MemoryModels.MemoryMatch> listOrSearchMemories(long userId, String query, int limit) {
+        return listOrSearchMemories(userId, null, query, limit);
+    }
+
+    public List<MemoryModels.MemoryMatch> listOrSearchMemories(long userId, Long spaceId, String query, int limit) {
+        if (spaceId != null) {
+            teamSpaceService.requireRead(userId, spaceId);
+        }
         if (query == null || query.isBlank()) {
             return memoryRepository.listRecentSegmentsAsMemories(userId, limit);
         }
         float[] queryVector = aiGateway.embed(query);
-        return qdrantClient.search(userId, queryVector, limit);
+        return qdrantClient.search(userId, spaceId, queryVector, limit);
     }
 
     public MemoryModels.ChatAskResult askMemories(long userId, String question, int limit) {
+        return askMemories(userId, null, question, limit);
+    }
+
+    public MemoryModels.ChatAskResult askMemories(long userId, Long spaceId, String question, int limit) {
+        if (spaceId != null) {
+            teamSpaceService.requireRead(userId, spaceId);
+        }
         float[] queryVector = aiGateway.embed(question);
-        List<MemoryModels.MemoryMatch> matches = qdrantClient.search(userId, queryVector, Math.max(1, limit));
+        List<MemoryModels.MemoryMatch> matches = qdrantClient.search(userId, spaceId, queryVector, Math.max(1, limit));
         return aiGateway.answerWithMemories(question, matches);
     }
 
     private void indexConversationVectors(
             long userId,
+            Long spaceId,
             long conversationId,
             MemoryModels.ExtractionResult extraction,
             List<MemoryModels.TranscriptSegment> segments,
@@ -111,10 +157,14 @@ public class ConversationLifecycleService {
             float[] vector = aiGateway.embed(segment.text());
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("userId", userId);
+            payload.put("spaceId", spaceId == null ? 0L : spaceId);
             payload.put("conversationId", conversationId);
             payload.put("segmentId", segment.id());
             payload.put("speakerId", segment.speakerId() == null ? 0L : segment.speakerId());
             payload.put("speakerLabel", segment.speakerLabel());
+            if (segment.doaAngleDeg() != null) {
+                payload.put("doaAngleDeg", segment.doaAngleDeg());
+            }
             payload.put("text", segment.text());
             payload.put("timestamp", timestampEpochSec);
             String pointId = QdrantVectorClient.deterministicPointId(userId, conversationId, "seg-" + segment.seqNo());
@@ -126,6 +176,7 @@ public class ConversationLifecycleService {
             float[] vector = aiGateway.embed(summaryText);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("userId", userId);
+            payload.put("spaceId", spaceId == null ? 0L : spaceId);
             payload.put("conversationId", conversationId);
             payload.put("speakerLabel", "Summary");
             payload.put("text", summaryText);

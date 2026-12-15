@@ -34,21 +34,37 @@ public class MemoryRepository {
             String language,
             String status,
             Instant startedAt) {
+        return createConversation(userId, null, deviceId, source, language, status, startedAt);
+    }
+
+    public long createConversation(
+            long userId,
+            Long spaceId,
+            String deviceId,
+            String source,
+            String language,
+            String status,
+            Instant startedAt) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement(
                     """
                     INSERT INTO omi_conversation
-                        (user_id, device_id, source, language, title, status, started_at)
-                    VALUES (?, ?, ?, ?, '', ?, ?)
+                        (user_id, space_id, device_id, source, language, title, status, started_at)
+                    VALUES (?, ?, ?, ?, ?, '', ?, ?)
                     """,
                     Statement.RETURN_GENERATED_KEYS);
             ps.setLong(1, userId);
-            ps.setString(2, deviceId);
-            ps.setString(3, source == null ? "omi_ble" : source);
-            ps.setString(4, language == null ? "zh" : language);
-            ps.setString(5, status);
-            ps.setTimestamp(6, Timestamp.from(startedAt == null ? Instant.now() : startedAt));
+            if (spaceId == null) {
+                ps.setNull(2, Types.BIGINT);
+            } else {
+                ps.setLong(2, spaceId);
+            }
+            ps.setString(3, deviceId);
+            ps.setString(4, source == null ? "omi_ble" : source);
+            ps.setString(5, language == null ? "zh" : language);
+            ps.setString(6, status);
+            ps.setTimestamp(7, Timestamp.from(startedAt == null ? Instant.now() : startedAt));
             return ps;
         }, keyHolder);
         Number key = keyHolder.getKey();
@@ -92,8 +108,8 @@ public class MemoryRepository {
                 PreparedStatement ps = connection.prepareStatement(
                         """
                         INSERT INTO omi_transcript_segment
-                            (conversation_id, user_id, seq_no, speaker_id, speaker_label, is_user, text, start_ms, end_ms, embedding_json)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (conversation_id, user_id, seq_no, speaker_id, speaker_label, is_user, text, start_ms, end_ms, doa_angle_deg, embedding_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         Statement.RETURN_GENERATED_KEYS);
                 ps.setLong(1, conversationId);
@@ -109,7 +125,12 @@ public class MemoryRepository {
                 ps.setString(7, draft.text());
                 ps.setLong(8, draft.startMs());
                 ps.setLong(9, draft.endMs());
-                ps.setString(10, draft.embeddingJson());
+                if (draft.doaAngleDeg() == null) {
+                    ps.setNull(10, Types.INTEGER);
+                } else {
+                    ps.setInt(10, draft.doaAngleDeg());
+                }
+                ps.setString(11, draft.embeddingJson());
                 return ps;
             }, keyHolder);
             long id = keyHolder.getKey() == null ? 0L : keyHolder.getKey().longValue();
@@ -122,7 +143,8 @@ public class MemoryRepository {
                     draft.isUser(),
                     draft.text(),
                     draft.startMs(),
-                    draft.endMs()));
+                    draft.endMs(),
+                    draft.doaAngleDeg()));
         }
         return persisted;
     }
@@ -151,15 +173,32 @@ public class MemoryRepository {
             String keyword,
             int limit,
             int offset) {
+        return listConversationsFiltered(userId, null, dateIso, deviceId, keyword, limit, offset);
+    }
+
+    public List<MemoryModels.ConversationSummary> listConversationsFiltered(
+            long userId,
+            Long spaceId,
+            String dateIso,
+            String deviceId,
+            String keyword,
+            int limit,
+            int offset) {
         StringBuilder sql = new StringBuilder(
                 """
-                SELECT id, user_id, device_id, source, language, title, summary, status,
+                SELECT id, user_id, space_id, device_id, source, language, title, summary, status,
                        audio_path, duration_ms, started_at, ended_at
                 FROM omi_conversation
-                WHERE user_id = ?
+                WHERE
                 """);
         List<Object> params = new ArrayList<>();
-        params.add(userId);
+        if (spaceId != null) {
+            sql.append(" space_id = ?");
+            params.add(spaceId);
+        } else {
+            sql.append(" user_id = ?");
+            params.add(userId);
+        }
         if (dateIso != null && !dateIso.isBlank()) {
             sql.append(" AND DATE(started_at) = ?");
             params.add(dateIso.trim());
@@ -180,6 +219,21 @@ public class MemoryRepository {
         return jdbcTemplate.query(sql.toString(), this::mapConversation, params.toArray());
     }
 
+    public List<String> listDistinctDevices(long userId, Long spaceId) {
+        if (spaceId != null) {
+            return jdbcTemplate.queryForList(
+                    """
+                    SELECT DISTINCT device_id
+                    FROM omi_conversation
+                    WHERE space_id = ? AND device_id IS NOT NULL AND device_id <> ''
+                    ORDER BY device_id ASC
+                    """,
+                    String.class,
+                    spaceId);
+        }
+        return listDistinctDevices(userId);
+    }
+
     public List<String> listDistinctDevices(long userId) {
         return jdbcTemplate.queryForList(
                 """
@@ -190,6 +244,58 @@ public class MemoryRepository {
                 """,
                 String.class,
                 userId);
+    }
+
+    public void updateConversationSpace(long conversationId, Long spaceId) {
+        jdbcTemplate.update("UPDATE omi_conversation SET space_id = ? WHERE id = ?", spaceId, conversationId);
+    }
+
+    public void updateConversationTitleAndSummary(long conversationId, String title, String summary) {
+        jdbcTemplate.update(
+                "UPDATE omi_conversation SET title = ?, summary = ? WHERE id = ?",
+                title,
+                summary,
+                conversationId);
+    }
+
+    public Optional<MemoryModels.ActionItem> updateActionItemCompletedById(long actionItemId, boolean completed) {
+        int updated = jdbcTemplate.update(
+                "UPDATE omi_action_item SET completed = ? WHERE id = ?",
+                completed,
+                actionItemId);
+        if (updated == 0) {
+            return Optional.empty();
+        }
+        return jdbcTemplate.query(
+                "SELECT id, conversation_id, description, completed, due_at FROM omi_action_item WHERE id = ?",
+                this::mapActionItem,
+                actionItemId)
+                .stream()
+                .findFirst();
+    }
+
+    public Optional<MemoryModels.ActionItem> findActionItemById(long actionItemId) {
+        return jdbcTemplate.query(
+                "SELECT id, conversation_id, description, completed, due_at FROM omi_action_item WHERE id = ?",
+                this::mapActionItem,
+                actionItemId)
+                .stream()
+                .findFirst();
+    }
+
+    public void replaceActionItems(long conversationId, long userId, List<ActionItemSyncInput> items) {
+        jdbcTemplate.update("DELETE FROM omi_action_item WHERE conversation_id = ?", conversationId);
+        for (ActionItemSyncInput item : items) {
+            if (item.description() == null || item.description().isBlank()) {
+                continue;
+            }
+            jdbcTemplate.update(
+                    "INSERT INTO omi_action_item (conversation_id, user_id, description, completed) VALUES (?, ?, ?, ?)",
+                    conversationId,
+                    userId,
+                    item.description().trim(),
+                    item.completed());
+        }
     }
 
     public Optional<MemoryModels.ActionItem> updateActionItemCompleted(long userId, long actionItemId, boolean completed) {
@@ -213,7 +319,7 @@ public class MemoryRepository {
     public Optional<MemoryModels.ConversationDetail> findConversationDetail(long userId, long conversationId) {
         Optional<MemoryModels.ConversationSummary> header = jdbcTemplate.query(
                 """
-                SELECT id, user_id, device_id, source, language, title, summary, status,
+                SELECT id, user_id, space_id, device_id, source, language, title, summary, status,
                        audio_path, duration_ms, started_at, ended_at
                 FROM omi_conversation
                 WHERE id = ? AND user_id = ?
@@ -223,30 +329,47 @@ public class MemoryRepository {
                 userId)
                 .stream()
                 .findFirst();
-        if (header.isEmpty()) {
-            return Optional.empty();
-        }
+        return header.map(this::loadConversationChildren);
+    }
+
+    /**
+     * Loads a conversation by ID without user_id filter; callers MUST enforce owner or team-space RBAC first.
+     */
+    public Optional<MemoryModels.ConversationDetail> findConversationDetailById(long conversationId) {
+        Optional<MemoryModels.ConversationSummary> header = jdbcTemplate.query(
+                """
+                SELECT id, user_id, space_id, device_id, source, language, title, summary, status,
+                       audio_path, duration_ms, started_at, ended_at
+                FROM omi_conversation
+                WHERE id = ?
+                """,
+                this::mapConversation,
+                conversationId)
+                .stream()
+                .findFirst();
+        return header.map(this::loadConversationChildren);
+    }
+
+    private MemoryModels.ConversationDetail loadConversationChildren(MemoryModels.ConversationSummary header) {
         List<MemoryModels.TranscriptSegment> segments = jdbcTemplate.query(
                 """
-                SELECT id, conversation_id, seq_no, speaker_id, speaker_label, is_user, text, start_ms, end_ms
+                SELECT id, conversation_id, seq_no, speaker_id, speaker_label, is_user, text, start_ms, end_ms, doa_angle_deg
                 FROM omi_transcript_segment
-                WHERE conversation_id = ? AND user_id = ?
+                WHERE conversation_id = ?
                 ORDER BY seq_no ASC, id ASC
                 """,
                 this::mapSegment,
-                conversationId,
-                userId);
+                header.id());
         List<MemoryModels.ActionItem> actionItems = jdbcTemplate.query(
                 """
                 SELECT id, conversation_id, description, completed, due_at
                 FROM omi_action_item
-                WHERE conversation_id = ? AND user_id = ?
+                WHERE conversation_id = ?
                 ORDER BY id ASC
                 """,
                 this::mapActionItem,
-                conversationId,
-                userId);
-        return Optional.of(new MemoryModels.ConversationDetail(header.get(), segments, actionItems));
+                header.id());
+        return new MemoryModels.ConversationDetail(header, segments, actionItems);
     }
 
     public List<MemoryModels.MemoryMatch> listRecentSegmentsAsMemories(long userId, int limit) {
@@ -272,9 +395,12 @@ public class MemoryRepository {
     private MemoryModels.ConversationSummary mapConversation(ResultSet rs, int rowNum) throws SQLException {
         Timestamp started = rs.getTimestamp("started_at");
         Timestamp ended = rs.getTimestamp("ended_at");
+        long spaceVal = rs.getLong("space_id");
+        Long spaceId = rs.wasNull() ? null : spaceVal;
         return new MemoryModels.ConversationSummary(
                 rs.getLong("id"),
                 rs.getLong("user_id"),
+                spaceId,
                 rs.getString("device_id"),
                 rs.getString("source"),
                 rs.getString("language"),
@@ -290,6 +416,8 @@ public class MemoryRepository {
     private MemoryModels.TranscriptSegment mapSegment(ResultSet rs, int rowNum) throws SQLException {
         long speakerIdVal = rs.getLong("speaker_id");
         Long speakerId = rs.wasNull() ? null : speakerIdVal;
+        int doaVal = rs.getInt("doa_angle_deg");
+        Integer doaAngle = rs.wasNull() ? null : doaVal;
         return new MemoryModels.TranscriptSegment(
                 rs.getLong("id"),
                 rs.getLong("conversation_id"),
@@ -299,7 +427,11 @@ public class MemoryRepository {
                 rs.getBoolean("is_user"),
                 rs.getString("text"),
                 rs.getLong("start_ms"),
-                rs.getLong("end_ms"));
+                rs.getLong("end_ms"),
+                doaAngle);
+    }
+
+    public record ActionItemSyncInput(String description, boolean completed) {
     }
 
     private MemoryModels.ActionItem mapActionItem(ResultSet rs, int rowNum) throws SQLException {
