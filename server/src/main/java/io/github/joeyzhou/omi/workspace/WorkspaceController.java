@@ -1,7 +1,17 @@
 package io.github.joeyzhou.omi.workspace;
 
+import io.github.joeyzhou.omi.audio.AsrRouter;
+import io.github.joeyzhou.omi.audio.AudioCodecNormalizer;
+import io.github.joeyzhou.omi.audio.AudioFileDecoder;
+import io.github.joeyzhou.omi.audio.SpeechSeparationProcessor;
+import io.github.joeyzhou.omi.audio.SpeechUtterance;
+import io.github.joeyzhou.omi.audio.SpeechUtteranceBuffer;
+import io.github.joeyzhou.omi.audio.VoiceActivityDetector;
 import io.github.joeyzhou.omi.audio.model.CleanRoomModelRegistry;
 import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
+import io.github.joeyzhou.omi.audio.speaker.SpeakerProfileRepository;
+import io.github.joeyzhou.omi.config.OmiProperties;
+import io.github.joeyzhou.omi.memory.ConversationLifecycleService;
 import io.github.joeyzhou.omi.memory.MemoryModels;
 import io.github.joeyzhou.omi.memory.MemoryRepository;
 import io.github.joeyzhou.omi.security.AuthContext;
@@ -13,6 +23,8 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
@@ -46,21 +58,100 @@ public class WorkspaceController {
 
     private final MemoryRepository memoryRepository;
     private final SpeakerDiarizationService diarizationService;
+    private final SpeakerProfileRepository speakerProfileRepository;
     private final PdfAttachmentService pdfAttachmentService;
     private final TeamSpaceService teamSpaceService;
     private final CleanRoomModelRegistry cleanRoomModelRegistry;
+    private final VoiceActivityDetector vadDetector;
+    private final SpeechSeparationProcessor speechSeparator;
+    private final AsrRouter asrRouter;
+    private final ConversationLifecycleService lifecycleService;
+    private final OmiProperties properties;
 
     public WorkspaceController(
             MemoryRepository memoryRepository,
             SpeakerDiarizationService diarizationService,
+            SpeakerProfileRepository speakerProfileRepository,
             PdfAttachmentService pdfAttachmentService,
             TeamSpaceService teamSpaceService,
-            CleanRoomModelRegistry cleanRoomModelRegistry) {
+            CleanRoomModelRegistry cleanRoomModelRegistry,
+            VoiceActivityDetector vadDetector,
+            SpeechSeparationProcessor speechSeparator,
+            AsrRouter asrRouter,
+            ConversationLifecycleService lifecycleService,
+            OmiProperties properties) {
         this.memoryRepository = memoryRepository;
         this.diarizationService = diarizationService;
+        this.speakerProfileRepository = speakerProfileRepository;
         this.pdfAttachmentService = pdfAttachmentService;
         this.teamSpaceService = teamSpaceService;
         this.cleanRoomModelRegistry = cleanRoomModelRegistry;
+        this.vadDetector = vadDetector;
+        this.speechSeparator = speechSeparator;
+        this.asrRouter = asrRouter;
+        this.lifecycleService = lifecycleService;
+        this.properties = properties;
+    }
+
+    /**
+     * Uploads an offline recording (.wav/.pcm natively, or .mp3/.m4a/.webm when ffmpeg is available),
+     * runs VAD + speech separation + ASR + local CPU speaker diarization, and persists a full conversation.
+     */
+    @PostMapping(value = "/conversations/upload-audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public MemoryModels.ConversationDetail uploadAudioRecording(
+            @RequestPart("file") MultipartFile file,
+            @RequestParam(name = "language", defaultValue = "zh") String language,
+            @RequestParam(name = "space_id", required = false) Long spaceId,
+            @RequestParam(name = "device_id", defaultValue = "web-upload") String deviceId) throws IOException {
+        AuthUser user = AuthContext.requireUser();
+        if (file.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Audio file must not be empty");
+        }
+        if (spaceId != null) {
+            teamSpaceService.requireEdit(user.userId(), spaceId);
+        }
+        byte[] pcm16k;
+        try {
+            pcm16k = AudioFileDecoder.decodeToPcm16kMono(file.getOriginalFilename(), file.getBytes());
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage());
+        }
+
+        SpeechUtteranceBuffer buffer = new SpeechUtteranceBuffer(
+                vadDetector.newSession(), properties.getAudio().getUtteranceSilenceMs());
+        List<SpeechUtterance> utterances = new ArrayList<>(buffer.accept(pcm16k));
+        SpeechUtterance tail = buffer.flush();
+        if (tail != null) {
+            utterances.add(tail);
+        }
+        long durationMs = pcm16k.length / AudioCodecNormalizer.BYTES_PER_MS;
+        if (utterances.isEmpty()) {
+            utterances.add(new SpeechUtterance(pcm16k, 0L, Math.max(1_000L, durationMs)));
+        }
+
+        SpeakerDiarizationService.DiarizationSession speakerSession = diarizationService.newSession(user.userId());
+        List<MemoryModels.DraftSegment> drafts = new ArrayList<>(utterances.size());
+        int seq = 0;
+        for (SpeechUtterance utt : utterances) {
+            byte[] enhanced = speechSeparator.enhanceUtterance(utt.pcm16kMono());
+            String text = asrRouter.transcribe(enhanced, language);
+            if (text == null || text.isBlank()) {
+                continue;
+            }
+            SpeakerDiarizationService.SpeakerAssignment sp = speakerSession.assignFromAudio(enhanced, null);
+            String embJson = sp.embedding().length == 0 ? null : speakerProfileRepository.serializeEmbedding(sp.embedding());
+            drafts.add(new MemoryModels.DraftSegment(
+                    seq++, sp.speakerId(), sp.speakerLabel(), false, text.trim(), utt.startMs(), utt.endMs(), embJson, null));
+        }
+        if (drafts.isEmpty()) {
+            drafts.add(new MemoryModels.DraftSegment(
+                    0, null, "Speaker A", false, "(Uploaded audio recording)", 0L, Math.max(1_000L, durationMs)));
+        }
+
+        long convId = lifecycleService.finalizeConversation(
+                user.userId(), spaceId, deviceId, "web_upload", language, Instant.now(), durationMs, pcm16k, drafts);
+        return teamSpaceService.findReadableConversation(user.userId(), convId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to load uploaded conversation"));
     }
 
     @GetMapping("/models/status")

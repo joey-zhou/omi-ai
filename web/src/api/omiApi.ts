@@ -84,6 +84,62 @@ export interface MarkdownImportResult {
   syncedActionItems: number;
 }
 
+export interface RuntimeSettingsView {
+  llmProvider: string;
+  llmBaseUrl: string;
+  llmModel: string;
+  llmApiKeyMasked: string;
+  llmConfigured: boolean;
+  asrProvider: string;
+  asrBaseUrl: string;
+  asrModel: string;
+  asrApiKeyMasked: string;
+  asrConfigured: boolean;
+}
+
+export interface RuntimeSettingsUpdate {
+  llmProvider?: string;
+  llmBaseUrl?: string;
+  llmModel?: string;
+  llmApiKey?: string;
+  asrProvider?: string;
+  asrBaseUrl?: string;
+  asrModel?: string;
+  asrApiKey?: string;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  httpStatus: number;
+  elapsedMs: number;
+  message: string;
+}
+
+export interface ModelPackStatus {
+  role: string;
+  name: string;
+  license: string;
+  huggingfaceRepo: string;
+  path: string;
+  licenseCompliant: boolean;
+  installed: boolean;
+  status: string;
+}
+
+export interface MemoryDigest {
+  id: number;
+  userId: number;
+  spaceId: number | null;
+  periodType: 'daily' | 'weekly';
+  periodStart: string;
+  periodEnd: string;
+  title: string;
+  contentMd: string;
+  conversationCount: number;
+  openActionCount: number;
+  createdAt: string;
+}
+
 export interface ActionItem {
   id: number;
   conversationId: number;
@@ -442,6 +498,83 @@ export async function importObsidianMarkdown(
   form.append('file', file);
   const qs = spaceId != null ? `?space_id=${spaceId}` : '';
   return requestJson(`/v1/import/markdown${qs}`, { method: 'POST', body: form }, token);
+}
+
+export async function uploadAudioRecording(
+  token: string,
+  file: File,
+  language = 'zh',
+  spaceId?: number | null
+): Promise<ConversationDetail> {
+  const form = new FormData();
+  form.append('file', file);
+  const params = new URLSearchParams({ language, device_id: 'web-upload' });
+  if (spaceId != null) params.set('space_id', String(spaceId));
+  return requestJson(`/v1/conversations/upload-audio?${params.toString()}`, { method: 'POST', body: form }, token);
+}
+
+export async function getRuntimeSettings(token: string): Promise<RuntimeSettingsView> {
+  return requestJson('/v1/settings/runtime', {}, token);
+}
+
+export async function updateRuntimeSettings(
+  token: string,
+  payload: RuntimeSettingsUpdate
+): Promise<RuntimeSettingsView> {
+  return requestJson(
+    '/v1/settings/runtime',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    },
+    token
+  );
+}
+
+export async function testRuntimeSettings(token: string): Promise<ProbeResult> {
+  return requestJson('/v1/settings/runtime/test', { method: 'POST' }, token);
+}
+
+export async function listModelStatus(token: string): Promise<ModelPackStatus[]> {
+  return requestJson('/v1/models/status', {}, token);
+}
+
+export async function listDigests(token: string, spaceId?: number | null): Promise<MemoryDigest[]> {
+  const qs = spaceId != null ? `?space_id=${spaceId}&limit=12` : '?limit=12';
+  return requestJson(`/v1/digests${qs}`, {}, token);
+}
+
+export async function generateDigest(
+  token: string,
+  period: 'daily' | 'weekly',
+  spaceId: number | null,
+  pushWebhook: boolean
+): Promise<MemoryDigest> {
+  return requestJson(
+    '/v1/digests/generate',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ period, spaceId, pushWebhook })
+    },
+    token
+  );
+}
+
+export function buildWsListenUrl(token: string, language: string, spaceId?: number | null): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const params = new URLSearchParams({
+    source: 'web_mic',
+    channels: '1',
+    codec: 'pcm16',
+    sample_rate: '16000',
+    language,
+    device_id: 'web-browser-mic',
+    token
+  });
+  if (spaceId != null) params.set('space_id', String(spaceId));
+  return `${proto}//${window.location.host}/v4/listen?${params.toString()}`;
 }
 
 export function buildAuthorizedUrl(path: string, token: string): string {

@@ -8,11 +8,14 @@ import {
   CheckSquareOutlined,
   ClockCircleOutlined,
   CompassOutlined,
+  DownOutlined,
   DownloadOutlined,
   EditOutlined,
+  FileTextOutlined,
   LogoutOutlined,
   ReloadOutlined,
   SearchOutlined,
+  SettingOutlined,
   SoundOutlined,
   TeamOutlined,
   UploadOutlined,
@@ -49,8 +52,10 @@ import {
   toggleActionItem
 } from './api/omiApi';
 import AskMemoryPanel from './components/AskMemoryPanel.vue';
+import LiveMicRecorder from './components/LiveMicRecorder.vue';
 import LoginView from './components/LoginView.vue';
 import PdfPreviewPanel from './components/PdfPreviewPanel.vue';
+import SettingsAndDigestModal from './components/SettingsAndDigestModal.vue';
 import WaveformPlayer from './components/WaveformPlayer.vue';
 import WorkspaceExtrasModal from './components/WorkspaceExtrasModal.vue';
 
@@ -92,8 +97,12 @@ const spaces = ref<TeamSpace[]>([]);
 const activeSpaceId = ref<number | null>(null);
 const spaceModalOpen = ref(false);
 const webhookModalOpen = ref(false);
+const settingsModalOpen = ref(false);
+const digestModalOpen = ref(false);
 const mdImportRef = ref<HTMLInputElement | null>(null);
 const importingMd = ref(false);
+const liveRecording = ref(false);
+const liveCaptions = ref<Array<{ speaker: string; text: string }>>([]);
 
 const speakerPalette = [
   { bg: '#e0ecff', fg: '#1d4ed8' },
@@ -423,6 +432,23 @@ function onAttachmentUploaded(item: AttachmentSummary) {
   attachments.value = [item, ...attachments.value];
 }
 
+function onRecordingState(active: boolean) {
+  liveRecording.value = active;
+  if (active) {
+    liveCaptions.value = [];
+  }
+}
+
+function onLiveSegment(seg: { speaker: string; text: string }) {
+  liveCaptions.value = [...liveCaptions.value.slice(-5), seg];
+}
+
+async function onRecordedConversationReady(conversationId: number) {
+  liveCaptions.value = [];
+  await loadTimeline(false);
+  await selectConversation(conversationId);
+}
+
 function frameImgUrl(frame: VisionFrame): string {
   return buildAuthorizedUrl(frame.imageUrl, token.value);
 }
@@ -457,26 +483,43 @@ onMounted(() => {
         </div>
 
         <div class="topbar-actions">
-          <a-button size="small" @click="spaceModalOpen = true">
-            <template #icon><TeamOutlined /></template>
-            团队空间
+          <LiveMicRecorder
+            :token="token"
+            :space-id="activeSpaceId"
+            @recording-state="onRecordingState"
+            @live-segment="onLiveSegment"
+            @conversation-ready="onRecordedConversationReady"
+          />
+          <a-button size="small" @click="digestModalOpen = true">
+            <template #icon><FileTextOutlined /></template>
+            记忆周报
           </a-button>
-          <a-button size="small" @click="webhookModalOpen = true">
-            <template #icon><BellOutlined /></template>
-            Webhook
-          </a-button>
-          <a-button size="small" @click="downloadObsidianVault">
-            <template #icon><DownloadOutlined /></template>
-            导出 Vault
-          </a-button>
-          <a-button size="small" :loading="importingMd" @click="triggerMdImport">
-            <template #icon><UploadOutlined /></template>
-            导入 MD
-          </a-button>
+          <a-dropdown placement="bottomRight">
+            <a-button size="small" :loading="importingMd">
+              协作与同步 <DownOutlined />
+            </a-button>
+            <template #overlay>
+              <a-menu>
+                <a-menu-item key="spaces" @click="spaceModalOpen = true">
+                  <TeamOutlined /> 团队共享空间与权限
+                </a-menu-item>
+                <a-menu-item key="webhook" @click="webhookModalOpen = true">
+                  <BellOutlined /> Webhook 群机器人推送
+                </a-menu-item>
+                <a-menu-divider />
+                <a-menu-item key="vault" @click="downloadObsidianVault">
+                  <DownloadOutlined /> 导出 Obsidian Vault (.zip)
+                </a-menu-item>
+                <a-menu-item key="import-md" @click="triggerMdImport">
+                  <UploadOutlined /> 导入 Markdown 双向回写
+                </a-menu-item>
+              </a-menu>
+            </template>
+          </a-dropdown>
           <input ref="mdImportRef" type="file" accept=".md,text/markdown,text/plain" style="display: none" @change="onMdPicked" />
-          <a-button size="small" @click="loadWorkspace">
-            <template #icon><ReloadOutlined /></template>
-            刷新
+          <a-button size="small" @click="settingsModalOpen = true">
+            <template #icon><SettingOutlined /></template>
+            设置 / MCP
           </a-button>
           <span class="user-pill">
             <UserOutlined />
@@ -608,8 +651,23 @@ onMounted(() => {
           </div>
         </section>
 
-        <!-- Center Column: Waveform Player, Speaker Chips, Vision Frames, Transcript, Ask Memory -->
+        <!-- Center Column: Live Mic Banner, Waveform Player, Speaker Chips, Vision Frames, Transcript, Ask Memory -->
         <section class="omi-col">
+          <div v-if="liveRecording" class="live-mic-banner">
+            <div class="live-mic-head">
+              <span class="live-dot" />
+              <strong>浏览器实时麦克风直录中（WS /v4/listen · 16 kHz PCM）</strong>
+            </div>
+            <div v-if="liveCaptions.length === 0" class="live-mic-sub">
+              请直接说话，静默后将实时输出转写片段；点击顶部红色停止按钮即可归档并生成纪要。
+            </div>
+            <div v-else class="live-captions">
+              <div v-for="(c, i) in liveCaptions" :key="i" class="live-caption-line">
+                <strong>{{ c.speaker }}：</strong>{{ c.text }}
+              </div>
+            </div>
+          </div>
+
           <template v-if="detail">
             <div class="center-header">
               <div class="center-title-wrap">
@@ -823,6 +881,16 @@ onMounted(() => {
         @update:space-modal-open="(v) => (spaceModalOpen = v)"
         @update:webhook-modal-open="(v) => (webhookModalOpen = v)"
         @spaces-changed="onSpacesChanged"
+      />
+
+      <!-- Runtime Settings, Clean-Room Models, MCP & Digest Modals -->
+      <SettingsAndDigestModal
+        :token="token"
+        :active-space-id="activeSpaceId"
+        :settings-modal-open="settingsModalOpen"
+        :digest-modal-open="digestModalOpen"
+        @update:settings-modal-open="(v) => (settingsModalOpen = v)"
+        @update:digest-modal-open="(v) => (digestModalOpen = v)"
       />
 
       <!-- Omi Glass Frame Lightbox Modal -->
@@ -1114,6 +1182,43 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.live-mic-banner {
+  background: linear-gradient(135deg, #fff1f2, #eff6ff);
+  border-bottom: 1px solid #fecdd3;
+  padding: 10px 16px;
+}
+
+.live-mic-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #be123c;
+}
+
+.live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e11d48;
+  display: inline-block;
+}
+
+.live-mic-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.live-captions {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: #1e293b;
 }
 
 .seg-time {

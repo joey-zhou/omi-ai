@@ -372,6 +372,69 @@ public class MemoryRepository {
         return new MemoryModels.ConversationDetail(header, segments, actionItems);
     }
 
+    public List<MemoryModels.ConversationSummary> listConversationsInRange(
+            long userId,
+            Long spaceId,
+            Instant from,
+            Instant to) {
+        if (spaceId != null) {
+            return jdbcTemplate.query(
+                    """
+                    SELECT id, user_id, space_id, device_id, source, language, title, summary, status,
+                           audio_path, duration_ms, started_at, ended_at
+                    FROM omi_conversation
+                    WHERE space_id = ? AND started_at >= ? AND started_at <= ?
+                    ORDER BY started_at DESC, id DESC
+                    LIMIT 100
+                    """,
+                    this::mapConversation,
+                    spaceId,
+                    Timestamp.from(from),
+                    Timestamp.from(to));
+        }
+        return jdbcTemplate.query(
+                """
+                SELECT id, user_id, space_id, device_id, source, language, title, summary, status,
+                       audio_path, duration_ms, started_at, ended_at
+                FROM omi_conversation
+                WHERE user_id = ? AND started_at >= ? AND started_at <= ?
+                ORDER BY started_at DESC, id DESC
+                LIMIT 100
+                """,
+                this::mapConversation,
+                userId,
+                Timestamp.from(from),
+                Timestamp.from(to));
+    }
+
+    public List<MemoryModels.ActionItem> listActionItemsForScope(
+            long userId,
+            Long spaceId,
+            boolean onlyOpen,
+            int limit) {
+        StringBuilder sql = new StringBuilder(
+                """
+                SELECT a.id, a.conversation_id, a.description, a.completed, a.due_at
+                FROM omi_action_item a
+                JOIN omi_conversation c ON c.id = a.conversation_id
+                WHERE
+                """);
+        List<Object> params = new ArrayList<>();
+        if (spaceId != null) {
+            sql.append(" c.space_id = ?");
+            params.add(spaceId);
+        } else {
+            sql.append(" c.user_id = ?");
+            params.add(userId);
+        }
+        if (onlyOpen) {
+            sql.append(" AND a.completed = FALSE");
+        }
+        sql.append(" ORDER BY a.id DESC LIMIT ?");
+        params.add(Math.max(1, Math.min(limit, 100)));
+        return jdbcTemplate.query(sql.toString(), this::mapActionItem, params.toArray());
+    }
+
     public List<MemoryModels.MemoryMatch> listRecentSegmentsAsMemories(long userId, int limit) {
         return jdbcTemplate.query(
                 """

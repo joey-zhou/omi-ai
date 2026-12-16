@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +16,10 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -33,18 +37,21 @@ public class OmiAiGateway {
     private final ObjectProvider<EmbeddingModel> embeddingModelProvider;
     private final LocalTextEmbedder localEmbedder;
     private final ObjectMapper objectMapper;
+    private final RestClient restClient;
 
     public OmiAiGateway(
             OmiProperties properties,
             ObjectProvider<ChatModel> chatModelProvider,
             ObjectProvider<EmbeddingModel> embeddingModelProvider,
             LocalTextEmbedder localEmbedder,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            RestClient.Builder restClientBuilder) {
         this.properties = properties;
         this.chatModelProvider = chatModelProvider;
         this.embeddingModelProvider = embeddingModelProvider;
         this.localEmbedder = localEmbedder;
         this.objectMapper = objectMapper;
+        this.restClient = restClientBuilder.build();
     }
 
     public float[] embed(String text) {
@@ -66,25 +73,17 @@ public class OmiAiGateway {
         if (transcript == null || transcript.isBlank()) {
             return new MemoryModels.ExtractionResult("Untitled Recording", "", List.of());
         }
-        ChatModel chatModel = resolveRemoteChatModel();
-        if (chatModel != null) {
-            try {
-                String systemPrompt = """
-                        You summarize personal wearable audio conversations.
-                        Return ONLY compact JSON with keys:
-                        {"title": "short title <= 60 chars", "summary": "concise summary", "action_items": ["item 1", "item 2"]}
-                        Use the same language as the transcript.
-                        """;
-                ChatResponse response = chatModel.call(new Prompt(List.of(
-                        new SystemMessage(systemPrompt),
-                        new UserMessage(transcript))));
-                String content = response.getResult().getOutput().getText();
-                MemoryModels.ExtractionResult parsed = parseExtractionJson(content);
-                if (parsed != null) {
-                    return parsed;
-                }
-            } catch (RuntimeException ex) {
-                log.warn("Remote LLM extraction failed; falling back to local heuristic extraction", ex);
+        String systemPrompt = """
+                You summarize personal wearable audio conversations.
+                Return ONLY compact JSON with keys:
+                {"title": "short title <= 60 chars", "summary": "concise summary", "action_items": ["item 1", "item 2"]}
+                Use the same language as the transcript.
+                """;
+        String content = invokeChatCompletion(systemPrompt, transcript);
+        if (content != null && !content.isBlank()) {
+            MemoryModels.ExtractionResult parsed = parseExtractionJson(content);
+            if (parsed != null) {
+                return parsed;
             }
         }
         return localExtract(transcript);
@@ -98,35 +97,25 @@ public class OmiAiGateway {
                     List.of());
         }
 
-        ChatModel chatModel = resolveRemoteChatModel();
-        if (chatModel != null) {
-            try {
-                StringBuilder context = new StringBuilder();
-                for (int i = 0; i < matches.size(); i++) {
-                    MemoryModels.MemoryMatch match = matches.get(i);
-                    context.append("[#")
-                            .append(i + 1)
-                            .append(" conv=")
-                            .append(match.conversationId())
-                            .append(" speaker=")
-                            .append(match.speakerLabel())
-                            .append("] ")
-                            .append(match.text())
-                            .append('\n');
-                }
-                String systemPrompt = "Answer the user's question strictly using the retrieved personal memory snippets. "
-                        + "Cite conversation IDs when relevant and stay concise.";
-                String userPrompt = "Question: " + question + "\n\nRetrieved memories:\n" + context;
-                ChatResponse response = chatModel.call(new Prompt(List.of(
-                        new SystemMessage(systemPrompt),
-                        new UserMessage(userPrompt))));
-                String answer = response.getResult().getOutput().getText();
-                if (answer != null && !answer.isBlank()) {
-                    return new MemoryModels.ChatAskResult(answer.trim(), properties.getLlm().getProvider(), matches);
-                }
-            } catch (RuntimeException ex) {
-                log.warn("Remote LLM RAG call failed; falling back to local summary answer", ex);
-            }
+        StringBuilder context = new StringBuilder();
+        for (int i = 0; i < matches.size(); i++) {
+            MemoryModels.MemoryMatch match = matches.get(i);
+            context.append("[#")
+                    .append(i + 1)
+                    .append(" conv=")
+                    .append(match.conversationId())
+                    .append(" speaker=")
+                    .append(match.speakerLabel())
+                    .append("] ")
+                    .append(match.text())
+                    .append('\n');
+        }
+        String systemPrompt = "Answer the user's question strictly using the retrieved personal memory snippets. "
+                + "Cite conversation IDs when relevant and stay concise.";
+        String userPrompt = "Question: " + question + "\n\nRetrieved memories:\n" + context;
+        String answer = invokeChatCompletion(systemPrompt, userPrompt);
+        if (answer != null && !answer.isBlank()) {
+            return new MemoryModels.ChatAskResult(answer.trim(), properties.getLlm().getProvider(), matches);
         }
 
         StringBuilder localAnswer = new StringBuilder();
@@ -147,6 +136,64 @@ public class OmiAiGateway {
                     .append('\n');
         }
         return new MemoryModels.ChatAskResult(localAnswer.toString().trim(), "local-fallback", matches);
+    }
+
+    /**
+     * Generates a structured Markdown daily/weekly review using the active hot-configured LLM when available.
+     */
+    public String synthesizeDigest(String periodLabel, String aggregatedNotes) {
+        String systemPrompt = "You are a personal chief-of-staff writing a concise Markdown digest ("
+                + periodLabel
+                + "). Group key takeaways and open follow-ups cleanly in the same language as the notes.";
+        return invokeChatCompletion(systemPrompt, aggregatedNotes);
+    }
+
+    private String invokeChatCompletion(String systemPrompt, String userPrompt) {
+        OmiProperties.Llm llm = properties.getLlm();
+        String provider = llm.getProvider();
+        String apiKey = llm.getApiKey();
+        boolean remoteConfigured = "ollama".equalsIgnoreCase(provider)
+                || (apiKey != null && !apiKey.isBlank() && !"disabled".equalsIgnoreCase(apiKey));
+        if (!remoteConfigured) {
+            return null;
+        }
+        // Prefer hot-configured OpenAI-compatible HTTP call so runtime UI updates take effect without restart.
+        String baseUrl = llm.getBaseUrl();
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            try {
+                String endpoint = baseUrl.replaceAll("/+$", "") + "/chat/completions";
+                Map<String, Object> body = Map.of(
+                        "model", llm.getModel() == null || llm.getModel().isBlank() ? "gpt-4o-mini" : llm.getModel(),
+                        "messages", List.of(
+                                Map.of("role", "system", "content", systemPrompt),
+                                Map.of("role", "user", "content", userPrompt)));
+                RestClient.RequestBodySpec req = restClient.post()
+                        .uri(endpoint)
+                        .contentType(MediaType.APPLICATION_JSON);
+                if (apiKey != null && !apiKey.isBlank() && !"disabled".equalsIgnoreCase(apiKey)) {
+                    req = req.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
+                }
+                JsonNode resp = req.body(body).retrieve().body(JsonNode.class);
+                String text = resp == null ? "" : resp.path("choices").path(0).path("message").path("content").asText("");
+                if (!text.isBlank()) {
+                    return text.trim();
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Hot-configured LLM call failed ({}); trying Spring AI ChatModel fallback", ex.getMessage());
+            }
+        }
+        ChatModel chatModel = resolveRemoteChatModel();
+        if (chatModel != null) {
+            try {
+                ChatResponse response = chatModel.call(new Prompt(List.of(
+                        new SystemMessage(systemPrompt),
+                        new UserMessage(userPrompt))));
+                return response.getResult().getOutput().getText();
+            } catch (RuntimeException ex) {
+                log.warn("Spring AI ChatModel call failed; falling back to local heuristic", ex);
+            }
+        }
+        return null;
     }
 
     private ChatModel resolveRemoteChatModel() {
