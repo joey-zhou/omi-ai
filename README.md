@@ -26,7 +26,7 @@
 ---
 
 > **Community Edition Notice**: `omi-ai` is an **independent, community-built self-hosted edition** compatible with [BasedHardware/omi](https://github.com/BasedHardware/omi) open-source wearables and protocols (not affiliated with or endorsed by BasedHardware).  
-> **v0.2.0 Available Now**: Self-contained multi-stage Docker Compose stack (MySQL 8.4 + Redis 7.4 + Qdrant + Java 25 Backend + Vue 3.5 Web Workspace), 360° DOA Spatial Conference Mode (`ReSpeaker XVF3800`), Team Shared Knowledge Spaces RBAC, WeCom/Feishu/DingTalk/Slack Webhook cards, Obsidian bidirectional sync, and prebuilt zero-Firebase Android APK on [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases).
+> **v0.3.0 Available Now**: 15-second prebuilt GHCR Docker Compose stack, **Browser Live Mic & Audio Upload** (zero hardware required to start), built-in **MCP Server (`/mcp`)** for Claude / Cursor / Antigravity / Cherry Studio, Hot-Configurable LLM/ASR UI, Daily/Weekly Memory Digests, 360° DOA Conference Mode, Team Spaces RBAC, Obsidian Sync, and prebuilt zero-Firebase Android APK on [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases).
 
 ## Why `omi-ai`?
 
@@ -50,7 +50,9 @@
 | **Web Review Workspace** | Minimal companion UI | **Vue 3.5 Three-Column Workspace: Timeline/Search + WaveSurfer Click-to-Seek + Speaker Rename + Action Items + Apache PDFBox/PDF.js Preview** |
 | **Omi Glass Vision** | Cloud-coupled image pipeline | **Local BLE `19b10005` / `19b10006` JPEG Reassembly + `POST /v1/vision/frames` + Qdrant Indexing** |
 | **Conference & Team Ops** | Personal mobile-only focus | **ReSpeaker XVF3800 360° DOA + Voiceprint Fusion, Team Spaces RBAC (`OWNER/EDITOR/VIEWER`), WeCom/Feishu/DingTalk/Slack Cards & Obsidian Sync** |
-| **Offline Sync & Air-Gap** | Can stall in `Uploaded · processing` | **Idempotent `(deviceId, sequenceId)` Redis Lease Queue + 1-Command Offline Bundle Packager** |
+| **AI Client Ecosystem** | Cloud API / proprietary apps | **Built-in Streamable HTTP MCP Server (`POST /mcp` · 5 voice-memory tools for Claude / Cursor / Antigravity / Cherry Studio)** |
+| **Zero-Hardware Start** | Requires hardware or mobile app | **Browser Live Mic (`/v4/listen`) + Multi-Rate Audio File Upload + Hot Web LLM/ASR Config & Daily/Weekly Digests** |
+| **Offline Sync & Air-Gap** | Can stall in `Uploaded · processing` | **Idempotent `(deviceId, sequenceId)` Redis Lease Queue + 15s GHCR Pull + Air-Gapped Offline Bundle Packager** |
 
 ---
 
@@ -76,22 +78,51 @@
 
 ---
 
-## Quick Start (30 Seconds with Docker Compose)
+## Quick Start (15 Seconds via GHCR or Build From Source)
 
-No local JDK, Maven, or Node installation required—both backend and frontend build cleanly inside multi-stage Docker containers from public registries:
+**Option A — Instant Prebuilt GHCR Images (Fastest, zero build wait):**
 
 ```bash
 git clone https://github.com/joey-zhou/omi-ai.git
 cd omi-ai
 cp .env.example .env
-# Optional: edit .env to configure your LLM / ASR API key or local Ollama endpoint
+docker compose -f docker-compose.ghcr.yml up -d
+```
+
+**Option B — Multi-Stage Build From Source (no local JDK/Node needed):**
+
+```bash
+git clone https://github.com/joey-zhou/omi-ai.git
+cd omi-ai
+cp .env.example .env
 docker compose up -d
 ```
 
 Once healthy:
 - **Web Three-Column Workspace**: `http://localhost:3000` (default local account: `admin` / `omi123456`)
+  - Click **Start Recording (开始录音)** in the topbar to stream live browser mic audio directly to `/v4/listen`, or **Import Audio (导入音频)** to upload `.wav` recordings with instant speaker diarization—zero wearable hardware required to try!
+  - Open **Settings / MCP (设置 / MCP)** to hot-configure DeepSeek / Qwen / Volcengine / OpenAI / Ollama keys without restarting Docker, inspect clean-room ONNX status, or copy your one-click MCP config.
+- **Standard MCP Endpoint**: `http://localhost:3000/mcp` (JSON-RPC 2.0 Streamable HTTP)
 - **Backend REST & WebSocket `/v4/listen`**: `http://localhost:8080` (`ws://localhost:8080/v4/listen`)
 - **Qdrant Vector Dashboard**: `http://localhost:6333/dashboard`
+
+### Connect Your Voice Memory to Claude / Cursor / Antigravity (MCP)
+
+Add `omi-ai` as a personal or team voice-memory MCP server (exposes `search_memories`, `list_conversations`, `get_conversation`, `list_action_items`, `ask_memories`):
+
+```json
+{
+  "mcpServers": {
+    "omi-ai-memory": {
+      "type": "http",
+      "url": "http://localhost:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_LOCAL_JWT_TOKEN>"
+      }
+    }
+  }
+}
+```
 
 ### Hardware-Free End-to-End Verification
 
@@ -111,7 +142,7 @@ python scripts/package_offline_bundle.py --version v0.2.0
 
 ### Connect Android BLE Companion in 3 Steps
 
-1. Download **`omi-ai-companion-v0.2.0.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
+1. Download **`omi-ai-companion-v0.3.0.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
 2. Open the **Profile / Node** tab, enter your self-hosted LAN/domain URL (e.g. `http://192.168.x.x:8080`), and sign in with `admin` / `omi123456` (or register a new local user).
 3. Switch to the **Device** tab to scan & pair any Omi Pendant / Omi Glass / ESP32-S3 device over BLE GATT (`19b10000-...`)—or tap **Simulate** to test without hardware.
 
@@ -158,9 +189,12 @@ For complete protocol documentation (BLE GATT UUIDs, audio codec IDs `0/1/10/11/
 
 ---
 
-## Implemented Capabilities (`v0.2.0`)
+## Implemented Capabilities (`v0.3.0`)
 
-- [x] **Zero-Cloud Core Stack**: MySQL 8.4 + Flyway migrations + Redis 7.4 + Qdrant + local HS256 JWT (zero Firebase, zero Pinecone).
+- [x] **Zero-Cloud Core Stack**: MySQL 8.4 + Flyway migrations + Redis 7.4 + Qdrant + local HS256 JWT (zero Firebase, zero Pinecone) + 15s GHCR prebuilt Docker images.
+- [x] **Browser Live Mic & Audio Upload**: Stream microphone PCM directly from the browser to `/v4/listen` with live subtitles, or upload `.wav`/`.pcm`/`.mp3`/`.m4a` recordings (`POST /v1/conversations/upload-audio`) with pure-Java multi-rate resampling and speaker diarization.
+- [x] **Standard MCP Server (`POST /mcp`)**: Native JSON-RPC 2.0 Streamable HTTP server exposing 5 personal/team memory tools (`search_memories`, `list_conversations`, `get_conversation`, `list_action_items`, `ask_memories`) for Claude Desktop, Cursor, Antigravity, and Cherry Studio.
+- [x] **Runtime Hot Settings & Daily/Weekly Digests**: Switch LLM/ASR providers (OpenAI / DeepSeek / Aliyun Bailian / Volcengine / Ollama) live from the Web UI without restarting containers, and generate cross-session Daily/Weekly Markdown reviews with optional Webhook delivery.
 - [x] **Omi `/v4/listen` Protocol Compatibility**: Real-time WebSocket ingestion normalizing `pcm16`, `pcm8`, `mulaw16`, `mulaw8`, and pure-Java `opus` (Concentus) to 16 kHz mono PCM.
 - [x] **Clean-Room ONNX Audio Registry & Local CPU Speaker ID**: Strict permissive-license model registry (`Apache-2.0`/`MIT`/`CC0` only, rejecting NC-ND/AGPL packs; see [docs/MODELS.md](docs/MODELS.md)), optional ONNX speech separation + `ERes2NetV2` speaker embeddings + `Whiten + AS-Norm` scoring & retroactive rename.
 - [x] **Spatial Conference-Room Mode (`ReSpeaker XVF3800`)**: Fuses 360° USB DOA azimuth angles (`{"type":"doa","angle_deg":...}`) with local voiceprints for 6–10 person conference rooms via [scripts/respeaker_xvf3800_relay.py](scripts/respeaker_xvf3800_relay.py).
@@ -211,7 +245,8 @@ omi-ai/
 
 - **`v0.1.0` (Shipped)**: Standalone zero-cloud backend, `/v4/listen` multi-codec streaming, idempotent offline sync, local CPU speaker diarization + retroactive rename, Vue 3.5 three-column waveform/PDF workspace, Omi Glass JPEG pipeline, and zero-Firebase Android Release APK.
 - **`v0.2.0` (Shipped)**: Clean-room ONNX model pack registry & HuggingFace guide ([docs/MODELS.md](docs/MODELS.md)), ReSpeaker XVF3800 360° DOA + voiceprint spatial conference mode, WeCom/Feishu/DingTalk/Slack webhook cards, Team Shared Knowledge Spaces RBAC, Obsidian bidirectional Markdown/Vault sync, and air-gapped offline bundle packager.
-- **`v0.3` (Next)**: Live WebRTC browser microphone capture, custom clean-room HuggingFace ONNX checkpoint packs, and automated recurring calendar/meeting digests.
+- **`v0.3.0` (Shipped)**: Browser live microphone recording (`/v4/listen`) & audio file upload, standard Streamable HTTP MCP Server (`POST /mcp` · 5 voice-memory tools), hot-configurable LLM/ASR Web UI, Daily/Weekly Memory Digests, and prebuilt GHCR Docker images.
+- **`v0.4` (Next)**: Native bundled CPU Sherpa-ONNX SenseVoice/Paraformer auto-download pack, mobile space switcher, and multi-language real-time translation overlay.
 
 ---
 

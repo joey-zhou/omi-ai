@@ -26,7 +26,7 @@
 ---
 
 > **社区独立版声明**：`omi-ai` 是面向 [BasedHardware/omi](https://github.com/BasedHardware/omi) 开源穿戴硬件与协议打造的**独立社区自托管版（Community / Independent Self-Hosted Edition）**，非官方隶属项目。  
-> **`v0.2.0` 现已发布**：全栈多阶段 Docker Compose 编排、洁净许可 ONNX 模型注册表、`ReSpeaker XVF3800` 360° 空间会议室模式、团队共享知识空间 RBAC、企微/飞书/钉钉/Slack 待办卡片、Obsidian 双向同步、离线一键打包脚本及预编译零 Firebase Android APK 均可在 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 获取。
+> **`v0.3.0` 现已发布**：支持 15 秒拉起的 GHCR 预编译镜像、**浏览器实时麦克风直录与音频文件上传**（零硬件开箱即用）、标准 **MCP Server（`/mcp`）** 直连 Claude / Cursor / Antigravity / Cherry Studio、Web 端 LLM/ASR 不重启热配置、AI 每日/每周记忆复盘周报、360° DOA 会议室模式、团队空间 RBAC、Obsidian 双向同步及零 Firebase Android APK（[GitHub Releases](https://github.com/joey-zhou/omi-ai/releases)）。
 
 ## 为什么需要 `omi-ai`？
 
@@ -50,7 +50,9 @@
 | **Web 记忆工作台** | 极简界面 | **Vue 3.5 三栏工作台：时间轴/搜索 + WaveSurfer 点击跳原声 + 说话人改名回写 + 待办 + 纯 Apache-2.0 PDFBox/PDF.js 预览** |
 | **Omi Glass 视觉帧** | 绑定云端图像流程 | **BLE `19b10005` / `19b10006` JPEG 分片重组 + `POST /v1/vision/frames` 落盘与 Qdrant 索引** |
 | **会议室与团队协作** | 偏个人单机使用 | **`ReSpeaker XVF3800` 360° DOA 声纹融合、团队空间 RBAC、企微/飞书/钉钉/Slack 卡片、Obsidian 双向同步** |
-| **离线续传与内网打包** | 偶发卡在 `Uploaded · processing` | **`(deviceId, sequenceId)` 幂等队列 + Redis 租约恢复 + 内网离线一键打包脚本** |
+| **AI 客户端生态** | 封闭云接口 | **内置标准 Streamable HTTP MCP Server（`POST /mcp` · 5 个记忆工具直连 Claude / Cursor / Antigravity / Cherry Studio）** |
+| **零硬件开箱体验** | 依赖穿戴硬件或手机端 | **浏览器麦克风直录（`/v4/listen`）+ WAV/音频文件上传 + Web 热切 LLM/ASR 配置与每日/每周记忆周报** |
+| **离线续传与部署** | 偶发卡在 `Uploaded · processing` | **`(deviceId, sequenceId)` 幂等队列 + 15 秒 GHCR 预编译拉起 + 内网离线一键打包脚本** |
 
 ---
 
@@ -76,22 +78,51 @@
 
 ---
 
-## 30 秒快速开始（Docker Compose 一键部署）
+## 15 秒极速开始（GHCR 预编译镜像或源码一键构建）
 
-无需在宿主机预装 JDK、Maven 或 Node，后端与前端均采用多阶段容器化自动构建：
+**方式 A — 直接拉取 GHCR 预编译镜像（推荐，15 秒启动，零本地编译）：**
 
 ```bash
 git clone https://github.com/joey-zhou/omi-ai.git
 cd omi-ai
 cp .env.example .env
-# 按需编辑 .env 配置大模型 / 语音服务 API Key，或直接零配置本地运行
+docker compose -f docker-compose.ghcr.yml up -d
+```
+
+**方式 B — 本地多阶段源码构建（无需宿主机安装 JDK / Maven / Node）：**
+
+```bash
+git clone https://github.com/joey-zhou/omi-ai.git
+cd omi-ai
+cp .env.example .env
 docker compose up -d
 ```
 
 启动完成后访问：
 - **Web 三栏记忆工作台**：`http://localhost:3000`（默认本地账号：`admin` / `omi123456`）
+  - 顶栏点击 **「开始录音」** 即可用电脑麦克风直连 `/v4/listen` 实时跳字幕，或点 **「导入音频」** 上传 `.wav` 录音自动完成声纹标人与摘要——**无需硬件即可 10 秒体验**。
+  - 点击 **「设置 / MCP」** 可直接热切换 DeepSeek / 通义百炼 / 火山方舟 / OpenAI / Ollama 配置（无需重启容器），并一键复制 MCP 客户端接入配置。
+- **标准 MCP 接入端点**：`http://localhost:3000/mcp`（JSON-RPC 2.0 Streamable HTTP）
 - **后端 REST 与实时音频流**：`http://localhost:8080`（`ws://localhost:8080/v4/listen`）
 - **Qdrant 向量控制台**：`http://localhost:6333/dashboard`
+
+### 将私人语音记忆库挂载到 Claude / Cursor / Antigravity（MCP）
+
+内置标准 MCP Server（暴露 `search_memories`、`list_conversations`、`get_conversation`、`list_action_items`、`ask_memories` 5 个工具）：
+
+```json
+{
+  "mcpServers": {
+    "omi-ai-memory": {
+      "type": "http",
+      "url": "http://localhost:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_LOCAL_JWT_TOKEN>"
+      }
+    }
+  }
+}
+```
 
 ### 无硬件端到端回归脚本
 
@@ -111,7 +142,7 @@ python scripts/package_offline_bundle.py --version v0.2.0
 
 ### Android 伴生端 3 步连接指南
 
-1. 前往 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 下载预编译 **`omi-ai-companion-v0.2.0.apk`** 并安装到手机。
+1. 前往 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 下载预编译 **`omi-ai-companion-v0.3.0.apk`** 并安装到手机。
 2. 打开「我的」页，填写私有后端地址（如 `http://192.168.x.x:8080`），用 `admin` / `omi123456` 登录或注册新账号。
 3. 切回「设备」页扫描连接 Omi 吊坠 / Omi Glass / ESP32-S3（BLE GATT `19b10000-...`），或点击「模拟录制」无硬件体验全流程。
 
@@ -158,9 +189,12 @@ flowchart LR
 
 ---
 
-## 已交付特性（`v0.2.0`）
+## 已交付特性（`v0.3.0`）
 
-- [x] **零云依赖核心栈**：MySQL 8.4 + Flyway 迁移 + Redis 7.4 + Qdrant + 本地 HS256 JWT（彻底移除 Firebase 与 Pinecone）。
+- [x] **零云依赖核心栈 + GHCR 极速拉起**：MySQL 8.4 + Flyway 迁移 + Redis 7.4 + Qdrant + 本地 HS256 JWT + GHCR 自动构建预编译镜像。
+- [x] **浏览器实时麦克风直录与音频文件上传**：支持网页端麦克风直连 `/v4/listen` 实时字幕流，以及 `.wav`/`.pcm`/`.mp3`/`.m4a` 录音上传（纯 Java 多采样率重采样 + 自动声纹标人 + 波形联动）。
+- [x] **标准 MCP Server（`POST /mcp`）**：内置 JSON-RPC 2.0 Streamable HTTP 服务端，让 Claude Desktop / Cursor / Antigravity / Cherry Studio 直接调用 `search_memories`、`list_conversations`、`get_conversation`、`list_action_items`、`ask_memories`。
+- [x] **Web 端热配置与每日/每周记忆复盘**：可视化热切 DeepSeek / 通义百炼 / 火山方舟 / OpenAI / Ollama 无需重启服务，一键生成跨会话记忆日报/周报并可选推送 Webhook。
 - [x] **兼容 Omi `/v4/listen` 实时流协议**：支持 `pcm16`、`pcm8`、`mulaw16`、`mulaw8` 及纯 Java `opus`（Concentus）解码归一化。
 - [x] **洁净许可 ONNX 模型注册表与本地声纹标人**：仅允许 `Apache-2.0` / `MIT` / `CC0` 洁净模型（启动与拉取双端拒绝 NC-ND/AGPL，见 [docs/MODELS.md](docs/MODELS.md)），内置声纹 `Whiten + AS-Norm` 校准与改名批量回写。
 - [x] **空间会议室模式（`ReSpeaker XVF3800`）**：接入 360° DOA 方位帧与本地声纹融合，精准区分 6–10 人会议室说话人（配套 [respeaker_xvf3800_relay.py](scripts/respeaker_xvf3800_relay.py)）。
@@ -211,7 +245,8 @@ omi-ai/
 
 - **`v0.1.0`（已发布）**：零云依赖后端、`/v4/listen` 多编码流式转写、幂等离线同步、本地 CPU 声纹聚类与历史回写、Vue 3.5 三栏波形与 PDF 工作台、Omi Glass 视觉帧及零 Firebase Android Release APK。
 - **`v0.2.0`（已发布）**：洁净许可 ONNX 模型注册表与 HuggingFace 互链指南（[docs/MODELS.md](docs/MODELS.md)）、`ReSpeaker XVF3800` 360° DOA 空间会议室模式、企微/飞书/钉钉/Slack 待办卡片、团队共享知识空间 RBAC、Obsidian 双向同步与内网离线一键打包。
-- **`v0.3`（规划中）**：Web 浏览器 WebRTC 麦克风直录、洁净开源双语 ONNX 权重一键包与定期会议纪要自动聚合。
+- **`v0.3.0`（已发布）**：浏览器麦克风直录（`/v4/listen`）与音频文件上传转写、标准 Streamable HTTP MCP Server（`POST /mcp` · 5 个记忆工具）、Web 端 LLM/ASR 不重启热配置、AI 每日/每周记忆复盘周报与 GHCR 预编译镜像自动发布。
+- **`v0.4`（规划中）**：开箱即用纯 CPU Sherpa-ONNX 中英双语离线 ASR 自动拉取包、移动端团队空间切换与实时双语字幕翻译。
 
 ---
 

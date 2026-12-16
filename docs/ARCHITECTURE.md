@@ -113,3 +113,9 @@ Beyond personal wearables, the ingestion and memory core supports multi-particip
 - **Clean-Room Model Governance**: `CleanRoomModelRegistry` (`GET /v1/models/status`) enforces permissive-only licenses (`Apache-2.0`, `MIT`, `CC0-1.0`, `BSD-3-Clause`) and rejects NC-ND/AGPL packs. See [docs/MODELS.md](MODELS.md).
 - **Team Shared Knowledge Spaces & Webhooks**: `omi_space` / `omi_space_member` (`OWNER` / `EDITOR` / `VIEWER`) scope both MySQL timelines and Qdrant semantic retrieval, while `WebhookDeliveryService` dispatches formatted summary & action-item cards to WeCom, Feishu (HMAC signed), DingTalk, Slack, and generic webhooks.
 - **Obsidian Bidirectional Sync**: `GET /v1/conversations/{id}/markdown` and `GET /v1/export/obsidian` export structured YAML frontmatter + checklist notes, while `POST /v1/import/markdown` syncs edited summaries and `- [x]` action-item states back to MySQL and Qdrant.
+
+## 6. Browser Capture, Standard MCP Server & Memory Digests (Implemented in v0.3.0)
+
+- **Browser Live Mic & Audio Upload**: The Vue 3.5 workspace streams downsampled 16 kHz PCM directly from browser microphones to `WS /v4/listen` and accepts offline audio uploads via `POST /v1/conversations/upload-audio` (pure-Java multi-rate WAV/PCM decoder + optional ffmpeg transcode).
+- **Model Context Protocol (`POST /mcp`)**: Native JSON-RPC 2.0 Streamable HTTP MCP server protected by the same local JWT auth, exposing `search_memories`, `list_conversations`, `get_conversation`, `list_action_items`, and `ask_memories` to Claude Desktop, Cursor, Antigravity, and Cherry Studio.
+- **Hot Runtime Configuration & Digests**: `omi_runtime_setting` (`GET/PUT /v1/settings/runtime`) lets operators switch LLM/ASR providers live without container restarts, while `MemoryDigestService` (`POST /v1/digests/generate`) compiles daily/weekly cross-session summaries and open action-item reviews with optional webhook push.
