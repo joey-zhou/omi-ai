@@ -1,4 +1,6 @@
 # omi-ai
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-joey-zhou-omi-ai-039594d0/badge.svg)](https://www.tensorblock.co/mcp/servers/github-joey-zhou-omi-ai-039594d0)
+
 
 <p align="center">
   <strong>Community / Independent Self-Hosted Edition for <a href="https://github.com/BasedHardware/omi">BasedHardware/omi</a> — Zero Firebase. Zero Pinecone. 1-Command Docker Self-Hosted Java 25 / ONNX Backend, Vue 3.5 3-Column Workspace &amp; Zero-Firebase Flutter BLE Companion for Omi Pendant &amp; Omi Glass.</strong>

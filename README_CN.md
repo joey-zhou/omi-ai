@@ -1,4 +1,6 @@
 # omi-ai
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-joey-zhou-omi-ai-039594d0/badge.svg)](https://www.tensorblock.co/mcp/servers/github-joey-zhou-omi-ai-039594d0)
+
 
 <p align="center">
   <strong>面向 <a href="https://github.com/BasedHardware/omi">BasedHardware/omi</a> 的独立社区自托管版：彻底告别 Firebase 与 Pinecone，一条命令 Docker 部署的 Java 25 / ONNX 后端、Vue 3.5 三栏波形文档工作台与零 Firebase 轻量 Flutter BLE 伴生端（支持 Omi 吊坠与 Omi Glass）。</strong>
