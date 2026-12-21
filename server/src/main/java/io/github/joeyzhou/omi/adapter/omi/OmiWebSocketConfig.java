@@ -26,7 +26,7 @@ public class OmiWebSocketConfig implements WebSocketConfigurer {
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(listenHandler, OmiProtocolConstants.WS_LISTEN_PATH)
+        registry.addHandler(listenHandler, OmiProtocolConstants.WS_LISTEN_PATH, OmiProtocolConstants.WS_CUSTOM_STT_PATH)
                 .addInterceptors(handshakeInterceptor)
                 .setAllowedOriginPatterns("*");
     }

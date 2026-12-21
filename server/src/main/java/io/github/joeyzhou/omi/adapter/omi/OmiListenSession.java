@@ -31,6 +31,8 @@ public class OmiListenSession {
     private final OmiCodec codec;
     private final String language;
     private final long conversationTimeoutMs;
+    private final Instant fixedStartedAt;
+    private final boolean disableSilenceAutoFinalize;
 
     private final AudioCodecNormalizer.SessionDecoder decoder;
     private final SpeechUtteranceBuffer utteranceBuffer;
@@ -47,6 +49,7 @@ public class OmiListenSession {
 
     private Instant conversationStartedAt;
     private long lastSpeechActivityMs;
+    private long totalReceivedPcmBytes = 0L;
     private Integer latestDoaAngleDeg;
     private int nextSegmentSeq = 0;
     private boolean closed = false;
@@ -92,6 +95,32 @@ public class OmiListenSession {
             FinalizeHandler finalizeHandler,
             Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
             Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
+        this(user, spaceId, deviceId, source, codec, channels, language, utteranceSilenceMs, conversationTimeoutMs,
+                null, false, normalizer, vadDetector, speechEnhancer, transcriber, speakerIdentifier,
+                embeddingSerializer, finalizeHandler, segmentSink, eventSink);
+    }
+
+    public OmiListenSession(
+            AuthUser user,
+            Long spaceId,
+            String deviceId,
+            String source,
+            OmiCodec codec,
+            int channels,
+            String language,
+            long utteranceSilenceMs,
+            long conversationTimeoutMs,
+            Instant fixedStartedAt,
+            boolean disableSilenceAutoFinalize,
+            OmiAudioCodecNormalizer normalizer,
+            VoiceActivityDetector vadDetector,
+            UnaryOperator<byte[]> speechEnhancer,
+            BiFunction<byte[], String, String> transcriber,
+            BiFunction<byte[], Integer, SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier,
+            Function<float[], String> embeddingSerializer,
+            FinalizeHandler finalizeHandler,
+            Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
+            Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
         this.user = user;
         this.spaceId = spaceId;
         this.deviceId = deviceId;
@@ -99,6 +128,8 @@ public class OmiListenSession {
         this.codec = codec;
         this.language = (language == null || language.isBlank()) ? "zh" : language;
         this.conversationTimeoutMs = Math.max(1_000L, conversationTimeoutMs);
+        this.fixedStartedAt = fixedStartedAt;
+        this.disableSilenceAutoFinalize = disableSilenceAutoFinalize;
         this.decoder = normalizer.newSessionDecoder(codec, channels);
         this.utteranceBuffer = new SpeechUtteranceBuffer(vadDetector.newSession(), utteranceSilenceMs);
         this.speechEnhancer = speechEnhancer == null ? UnaryOperator.identity() : speechEnhancer;
@@ -126,9 +157,10 @@ public class OmiListenSession {
             return;
         }
         if (conversationStartedAt == null) {
-            conversationStartedAt = Instant.ofEpochMilli(nowMs);
+            conversationStartedAt = fixedStartedAt != null ? fixedStartedAt : Instant.ofEpochMilli(nowMs);
         }
         activePcm.writeBytes(pcm16k);
+        totalReceivedPcmBytes += pcm16k.length;
         List<SpeechUtterance> utterances = utteranceBuffer.accept(pcm16k);
         for (SpeechUtterance utterance : utterances) {
             handleUtterance(utterance, nowMs);
@@ -141,7 +173,7 @@ public class OmiListenSession {
     public Long checkSilenceTimeout(long nowMs) {
         FinalizationSnapshot snapshot = null;
         synchronized (this) {
-            if (closed || activeSegments.isEmpty()) {
+            if (closed || disableSilenceAutoFinalize || activeSegments.isEmpty()) {
                 return null;
             }
             if (lastSpeechActivityMs > 0L && nowMs - lastSpeechActivityMs >= conversationTimeoutMs) {
@@ -174,22 +206,55 @@ public class OmiListenSession {
     }
 
     /**
-     * Flushes any trailing speech, finalizes buffered conversation data, and closes the session.
+     * Flushes trailing speech, finalizes buffered data, closes the session, and returns exact counts
+     * for upstream Custom STT {@code Done} acknowledgements.
      */
-    public Long close(long nowMs) {
+    public FinalizationResult closeAndReport(long nowMs) {
         FinalizationSnapshot snapshot;
+        double audioSeconds;
         synchronized (this) {
             if (closed) {
-                return null;
+                return new FinalizationResult(null, 0, receivedAudioSeconds());
             }
             SpeechUtterance tail = utteranceBuffer.flush();
             if (tail != null) {
                 handleUtterance(tail, nowMs);
             }
+            audioSeconds = receivedAudioSeconds();
             snapshot = detachActiveConversation();
             closed = true;
         }
-        return snapshot == null ? null : executeFinalization(snapshot);
+        if (snapshot == null) {
+            return new FinalizationResult(null, 0, audioSeconds);
+        }
+        long conversationId = executeFinalization(snapshot);
+        return new FinalizationResult(conversationId, snapshot.segments().size(), audioSeconds);
+    }
+
+    /**
+     * Aborts an unconfirmed offline stream without persisting partial audio, allowing the client to retry cleanly.
+     */
+    public synchronized void discardWithoutFinalizing() {
+        if (closed) {
+            return;
+        }
+        activePcm.reset();
+        activeSegments.clear();
+        conversationStartedAt = null;
+        lastSpeechActivityMs = 0L;
+        nextSegmentSeq = 0;
+        closed = true;
+    }
+
+    public synchronized double receivedAudioSeconds() {
+        return Math.round((totalReceivedPcmBytes / (AudioCodecNormalizer.BYTES_PER_MS * 1000.0)) * 100.0) / 100.0;
+    }
+
+    /**
+     * Flushes any trailing speech, finalizes buffered conversation data, and closes the session.
+     */
+    public Long close(long nowMs) {
+        return closeAndReport(nowMs).conversationId();
     }
 
     public AuthUser user() {
@@ -296,6 +361,9 @@ public class OmiListenSession {
             long durationMs,
             byte[] pcm16kMono,
             List<MemoryModels.DraftSegment> segments) {
+    }
+
+    public record FinalizationResult(Long conversationId, int segmentCount, double audioSeconds) {
     }
 
     @FunctionalInterface

@@ -3,6 +3,7 @@ package io.github.joeyzhou.omi.adapter.omi;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -53,6 +54,29 @@ public final class OmiProtocolDtos {
             String type,
             @JsonProperty("conversation_id") Long conversationId,
             String message) {
+    }
+
+    /**
+     * Transcript envelope required by the official Omi App Custom STT WebSocket contract
+     * ({@code {"type":"Results","segments":[...]}} — bare JSON arrays are rejected upstream).
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record CustomSttResultsDto(
+            String type,
+            List<TranscriptSegmentDto> segments) {
+    }
+
+    /**
+     * Offline saved-recording completion acknowledgement expected by upstream Omi App Custom STT
+     * backlog sync after {@code {"type":"CloseStream"}}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record CustomSttDoneDto(
+            String type,
+            @JsonProperty("recording_id") String recordingId,
+            int segments,
+            @JsonProperty("audio_seconds") double audioSeconds,
+            boolean duplicate) {
     }
 
     public record ChatAskRequest(

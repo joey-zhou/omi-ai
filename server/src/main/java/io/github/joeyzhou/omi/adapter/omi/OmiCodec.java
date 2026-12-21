@@ -62,9 +62,9 @@ public enum OmiCodec {
             // Fall through to string codec aliases.
         }
         return switch (normalized) {
-            case "pcm16", "pcm_16", "linear16" -> PCM16;
+            case "pcm16", "pcm_16" -> PCM16;
+            case "linear16", "pcm" -> sampleRate == 8_000 ? PCM8 : PCM16;
             case "pcm8", "pcm_8" -> PCM8;
-            case "pcm" -> sampleRate == 8_000 ? PCM8 : PCM16;
             case "mulaw16", "ulaw16" -> MULAW16;
             case "mulaw8", "ulaw8" -> MULAW8;
             case "mulaw", "ulaw" -> sampleRate == 8_000 ? MULAW8 : MULAW16;

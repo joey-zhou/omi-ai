@@ -28,5 +28,14 @@ public interface SyncJobStore {
 
     void markCompleted(long jobId, long conversationId);
 
+    SyncJobRecord recordCompletedStreamJob(
+            long userId,
+            String deviceId,
+            String sequenceId,
+            int codecId,
+            int sampleRate,
+            String language,
+            Long conversationId);
+
     List<SyncJobRecord> findRecoverableStaleJobs(Instant now, int maxAttempts, int limit);
 }

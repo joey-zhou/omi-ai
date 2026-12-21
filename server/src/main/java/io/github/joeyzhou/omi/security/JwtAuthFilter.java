@@ -29,6 +29,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
+        // WebSocket /v1/custom-stt enforces JWT (Bearer/Token/X-API-Key) inside OmiHandshakeInterceptor.
+        if (path.equals("/v1/custom-stt")) {
+            return true;
+        }
         return !path.startsWith("/v1/") && !path.equals("/mcp") && !path.startsWith("/mcp/");
     }
 

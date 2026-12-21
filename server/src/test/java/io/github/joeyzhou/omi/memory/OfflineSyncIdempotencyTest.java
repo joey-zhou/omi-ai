@@ -217,6 +217,29 @@ class OfflineSyncIdempotencyTest {
         }
 
         @Override
+        public SyncJobRecord recordCompletedStreamJob(
+                long userId,
+                String deviceId,
+                String sequenceId,
+                int codecId,
+                int sampleRate,
+                String language,
+                Long conversationId) {
+            String key = deviceId + "::" + sequenceId;
+            Long existingId = byKey.get(key);
+            if (existingId != null) {
+                return byId.get(existingId);
+            }
+            long id = seq.getAndIncrement();
+            SyncJobRecord created = new SyncJobRecord(
+                    id, userId, deviceId, sequenceId, codecId, sampleRate, language,
+                    null, SyncJobStatus.COMPLETED, 1, conversationId, null, null);
+            byId.put(id, created);
+            byKey.put(key, id);
+            return created;
+        }
+
+        @Override
         public List<SyncJobRecord> findRecoverableStaleJobs(Instant now, int maxAttempts, int limit) {
             return byId.values().stream()
                     .filter(j -> j.status().isRecoverable())

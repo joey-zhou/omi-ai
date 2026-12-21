@@ -69,8 +69,11 @@ public class ConversationLifecycleService {
             byte[] fullPcm16kMono,
             List<MemoryModels.DraftSegment> segments) {
         Instant now = Instant.now();
+        Instant effectiveStartedAt = startedAt == null ? now : startedAt;
+        // Preserve original device capture timeline for offline/backfilled recordings instead of overwriting with upload time.
+        Instant effectiveEndedAt = durationMs > 0 ? effectiveStartedAt.plusMillis(durationMs) : now;
         long conversationId = memoryRepository.createConversation(
-                userId, spaceId, deviceId, source, language, "PROCESSING", startedAt);
+                userId, spaceId, deviceId, source, language, "PROCESSING", effectiveStartedAt);
 
         String audioPath = audioStorageService.saveConversationWav(userId, conversationId, fullPcm16kMono);
         List<MemoryModels.TranscriptSegment> savedSegments = memoryRepository.insertSegments(
@@ -88,10 +91,10 @@ public class ConversationLifecycleService {
                 "COMPLETED",
                 audioPath,
                 durationMs,
-                now);
+                effectiveEndedAt);
         memoryRepository.insertActionItems(conversationId, userId, extraction.actionItems());
 
-        indexConversationVectors(userId, spaceId, conversationId, extraction, savedSegments, now.getEpochSecond());
+        indexConversationVectors(userId, spaceId, conversationId, extraction, savedSegments, effectiveStartedAt.getEpochSecond());
         webhookDeliveryService.dispatchConversationAsync(
                 userId,
                 spaceId,

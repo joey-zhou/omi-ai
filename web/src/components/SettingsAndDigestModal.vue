@@ -61,6 +61,13 @@ const llmPresets = [
 
 const activeDigest = computed(() => digests.value.find((d) => d.id === activeDigestId.value) ?? digests.value[0] ?? null);
 
+const customSttWsUrl = computed(() => {
+  const wsOrigin = window.location.origin.replace(/^http/i, 'ws');
+  return `${wsOrigin}/v1/custom-stt?language=zh`;
+});
+
+const customSttHeader = computed(() => `Authorization: Bearer ${props.token}`);
+
 const mcpSnippet = computed(() => {
   const endpoint = `${window.location.origin}/mcp`;
   return JSON.stringify(
@@ -153,6 +160,15 @@ async function copyMcpConfig() {
   }
 }
 
+async function copyText(text: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    message.success(`已复制 ${label}`);
+  } catch {
+    message.warning(`请手动复制 ${label}`);
+  }
+}
+
 async function loadDigests() {
   try {
     digests.value = await listDigests(props.token, props.activeSpaceId);
@@ -209,9 +225,10 @@ watch(
   <!-- Settings, Clean-Room Models & MCP Modal -->
   <a-modal
     :open="settingsModalOpen"
-    title="系统热配置 · 洁净 ONNX 模型 · MCP 接入"
+    title="系统热配置 · 洁净 ONNX 模型 · 生态接入"
     :footer="null"
     width="650px"
+    centered
     @cancel="emit('update:settingsModalOpen', false)"
   >
     <div class="omi-pill-tabs" style="margin-bottom: 14px">
@@ -222,7 +239,7 @@ watch(
         洁净 ONNX 模型
       </button>
       <button class="omi-pill-tab" :class="{ active: settingsTab === 'mcp' }" @click="settingsTab = 'mcp'">
-        MCP 客户端接入
+        MCP 与官方 App 接入
       </button>
     </div>
 
@@ -296,18 +313,40 @@ watch(
     </div>
 
     <div v-else class="cfg-stack">
-      <div class="cfg-head">
-        <span class="cfg-title"><ApiOutlined style="color: #1d63ed" /> 标准 MCP Server（JSON-RPC 2.0 Streamable HTTP）</span>
-        <a-button size="small" type="primary" ghost @click="copyMcpConfig">
-          <template #icon><CopyOutlined /></template>
-          一键复制配置
-        </a-button>
+      <div class="cfg-card">
+        <div class="cfg-head">
+          <span class="cfg-title"><ApiOutlined style="color: #1d63ed" /> 官方 Omi App 直连（iOS / Android Custom STT）</span>
+          <a-button size="small" type="primary" ghost @click="copyText(customSttWsUrl, 'Custom STT 地址')">
+            <template #icon><CopyOutlined /></template>
+            复制 WS 地址
+          </a-button>
+        </div>
+        <div class="cfg-muted" style="margin-bottom: 8px">
+          在官方 Omi App 进入 <code>Settings → Developer Settings → Transcription → Custom</code> 填入下方地址与鉴权头，即可直连实时转写与离线录音同步（原生支持 <code>source=offline</code> 与 <code>Done</code> 确认）。
+        </div>
+        <div class="kv-copy-row">
+          <code class="kv-code">{{ customSttWsUrl }}</code>
+        </div>
+        <div class="kv-copy-row" style="margin-top: 6px">
+          <code class="kv-code">{{ customSttHeader }}</code>
+          <a-button size="small" @click="copyText(customSttHeader, '鉴权 Header')">复制 Header</a-button>
+        </div>
       </div>
-      <div class="cfg-muted">
-        可直接挂载至 Claude Desktop、Cursor、Antigravity 或 Cherry Studio，暴露 5 个工具：
-        <code>search_memories</code>、<code>list_conversations</code>、<code>get_conversation</code>、<code>list_action_items</code>、<code>ask_memories</code>。
+
+      <div class="cfg-card">
+        <div class="cfg-head">
+          <span class="cfg-title"><ApiOutlined style="color: #1d63ed" /> 标准 MCP Server（JSON-RPC 2.0 Streamable HTTP）</span>
+          <a-button size="small" type="primary" ghost @click="copyMcpConfig">
+            <template #icon><CopyOutlined /></template>
+            一键复制配置
+          </a-button>
+        </div>
+        <div class="cfg-muted" style="margin-bottom: 8px">
+          可直接挂载至 Claude Desktop、Cursor、Antigravity 或 Cherry Studio，暴露 5 个工具：
+          <code>search_memories</code>、<code>list_conversations</code>、<code>get_conversation</code>、<code>list_action_items</code>、<code>ask_memories</code>。
+        </div>
+        <pre class="mcp-code">{{ mcpSnippet }}</pre>
       </div>
-      <pre class="mcp-code">{{ mcpSnippet }}</pre>
     </div>
   </a-modal>
 
@@ -466,6 +505,25 @@ watch(
   font-size: 12px;
   line-height: 1.5;
   overflow-x: auto;
+}
+
+.kv-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kv-code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 12px;
 }
 
 .digest-toolbar {

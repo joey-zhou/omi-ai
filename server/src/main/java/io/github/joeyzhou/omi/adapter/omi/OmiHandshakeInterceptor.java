@@ -18,14 +18,16 @@ import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.server.HandshakeInterceptor;
 
 /**
- * Authenticates {@code WS /v4/listen} handshakes via {@code Authorization: Bearer <jwt>} or query {@code token},
- * and parses Omi stream parameters into WebSocket session attributes.
+ * Authenticates {@code WS /v4/listen} and {@code WS /v1/custom-stt} handshakes via
+ * {@code Authorization: Bearer|Token <jwt>}, {@code X-API-Key}, or query {@code token}/{@code api_key},
+ * and parses stream parameters into WebSocket session attributes.
  */
 @Component
 public class OmiHandshakeInterceptor implements HandshakeInterceptor {
 
     public static final String ATTR_AUTH_USER = "omi.authUser";
     public static final String ATTR_QUERY_PARAMS = "omi.queryParams";
+    public static final String ATTR_REQUEST_PATH = "omi.requestPath";
 
     private final JwtTokenService jwtTokenService;
 
@@ -40,9 +42,9 @@ public class OmiHandshakeInterceptor implements HandshakeInterceptor {
             WebSocketHandler wsHandler,
             Map<String, Object> attributes) {
         Map<String, String> params = parseQuery(request.getURI());
-        String token = extractBearerToken(request.getHeaders());
+        String token = extractAuthToken(request.getHeaders());
         if (token.isBlank()) {
-            token = params.getOrDefault("token", "");
+            token = params.getOrDefault("token", params.getOrDefault("api_key", ""));
         }
         Optional<AuthUser> user = jwtTokenService.verify(token);
         if (user.isEmpty()) {
@@ -51,6 +53,7 @@ public class OmiHandshakeInterceptor implements HandshakeInterceptor {
         }
         attributes.put(ATTR_AUTH_USER, user.get());
         attributes.put(ATTR_QUERY_PARAMS, params);
+        attributes.put(ATTR_REQUEST_PATH, request.getURI().getPath() == null ? "" : request.getURI().getPath());
         return true;
     }
 
@@ -63,17 +66,23 @@ public class OmiHandshakeInterceptor implements HandshakeInterceptor {
         // No post-handshake action required.
     }
 
-    private String extractBearerToken(HttpHeaders headers) {
+    private String extractAuthToken(HttpHeaders headers) {
         List<String> authHeaders = headers.get(HttpHeaders.AUTHORIZATION);
-        if (authHeaders == null) {
-            return "";
-        }
-        for (String header : authHeaders) {
-            if (header != null && header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                return header.substring(7).trim();
+        if (authHeaders != null) {
+            for (String header : authHeaders) {
+                if (header == null) {
+                    continue;
+                }
+                if (header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                    return header.substring(7).trim();
+                }
+                if (header.regionMatches(true, 0, "Token ", 0, 6)) {
+                    return header.substring(6).trim();
+                }
             }
         }
-        return "";
+        String apiKey = headers.getFirst("X-API-Key");
+        return apiKey == null ? "" : apiKey.trim();
     }
 
     private Map<String, String> parseQuery(URI uri) {

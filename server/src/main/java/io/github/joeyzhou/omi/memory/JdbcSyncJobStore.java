@@ -3,6 +3,7 @@ package io.github.joeyzhou.omi.memory;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -124,6 +125,43 @@ public class JdbcSyncJobStore implements SyncJobStore {
                 """,
                 conversationId,
                 jobId);
+    }
+
+    @Override
+    public SyncJobRecord recordCompletedStreamJob(
+            long userId,
+            String deviceId,
+            String sequenceId,
+            int codecId,
+            int sampleRate,
+            String language,
+            Long conversationId) {
+        // Persist directly as COMPLETED so OfflineSyncService stale-job recovery never re-scans WebSocket stream jobs.
+        try {
+            jdbcTemplate.update(
+                    """
+                    INSERT INTO omi_sync_job
+                        (user_id, device_id, sequence_id, codec_id, sample_rate, language, audio_path, status, attempt_count, conversation_id)
+                    VALUES (?, ?, ?, ?, ?, ?, NULL, 'COMPLETED', 1, ?)
+                    """,
+                    ps -> {
+                        ps.setLong(1, userId);
+                        ps.setString(2, deviceId);
+                        ps.setString(3, sequenceId);
+                        ps.setInt(4, codecId);
+                        ps.setInt(5, sampleRate);
+                        ps.setString(6, language == null || language.isBlank() ? "zh" : language);
+                        if (conversationId == null) {
+                            ps.setNull(7, Types.BIGINT);
+                        } else {
+                            ps.setLong(7, conversationId);
+                        }
+                    });
+        } catch (DuplicateKeyException ignored) {
+            // Concurrent duplicate completion keeps the first committed record.
+        }
+        return findByDeviceAndSequence(deviceId, sequenceId)
+                .orElseThrow(() -> new IllegalStateException("Completed stream sync job missing after insert"));
     }
 
     @Override

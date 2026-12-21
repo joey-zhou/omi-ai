@@ -7,6 +7,7 @@ package io.github.joeyzhou.omi.adapter.omi;
 public final class OmiProtocolConstants {
 
     public static final String WS_LISTEN_PATH = "/v4/listen";
+    public static final String WS_CUSTOM_STT_PATH = "/v1/custom-stt";
 
     // Primary Omi wearable audio & vision BLE GATT service and characteristics.
     public static final String AUDIO_SERVICE_UUID = "19b10000-e8f2-537e-4f6c-d104768a1214";
