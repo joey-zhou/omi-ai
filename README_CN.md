@@ -26,7 +26,7 @@
 ---
 
 > **社区独立版声明**：`omi-ai` 是面向 [BasedHardware/omi](https://github.com/BasedHardware/omi) 开源穿戴硬件与协议打造的**独立社区自托管版（Community / Independent Self-Hosted Edition）**，非官方隶属项目。  
-> **`v0.3.0` 现已发布**：支持 15 秒拉起的 GHCR 预编译镜像、**浏览器实时麦克风直录与音频文件上传**（零硬件开箱即用）、标准 **MCP Server（`/mcp`）** 直连 Claude / Cursor / Antigravity / Cherry Studio、Web 端 LLM/ASR 不重启热配置、AI 每日/每周记忆复盘周报、360° DOA 会议室模式、团队空间 RBAC、Obsidian 双向同步及零 Firebase Android APK（[GitHub Releases](https://github.com/joey-zhou/omi-ai/releases)）。
+> **`v0.3.1` 现已发布**：新增**官方 Omi App（iOS / Android）Custom Live STT 与离线录音同步直连**（`WS /v1/custom-stt`，原生支持 `Results` 封包、`recording_id` 幂等去重、`recorded_at` 原时间戳保留与 `Done` 落库确认），配合 15 秒 GHCR 预编译镜像、**浏览器实时麦克风直录与音频文件上传**、标准 **MCP Server（`/mcp`）**、Web 端 LLM/ASR 不重启热配置、AI 日报/周报、360° DOA 会议室模式、团队空间 RBAC、Obsidian 双向同步及零 Firebase Android APK（[GitHub Releases](https://github.com/joey-zhou/omi-ai/releases)）。
 
 ## 为什么需要 `omi-ai`？
 
@@ -46,7 +46,7 @@
 | **向量记忆检索** | Pinecone（仅云托管） | **Qdrant**（100% 本地 Docker 容器） |
 | **语音识别与声纹** | Deepgram / Speechmatics 云服务 | **纯 CPU 本地 Sherpa-ONNX / 云 ASR SPI + 本地声纹标人（`Whiten + AS-Norm`）** |
 | **大模型生态** | 偏重 OpenAI | **原生支持 OpenAI 兼容接口、DeepSeek、通义百炼、火山方舟、Ollama / vLLM** |
-| **移动端伴生端** | 绑定 Firebase 且硬编码 `api.omi.me` | **Android 优先零 Firebase Flutter BLE 伴生端（锁屏保活 + Release 预编译 APK；iOS CI 编检）** |
+| **移动端接入** | 绑定 Firebase 且硬编码 `api.omi.me` | **支持官方 Omi iOS / Android App Custom STT 直连（`/v1/custom-stt` + 离线同步 `Done` 确认）+ 零 Firebase Flutter BLE 伴生端（Release APK）** |
 | **Web 记忆工作台** | 极简界面 | **Vue 3.5 三栏工作台：时间轴/搜索 + WaveSurfer 点击跳原声 + 说话人改名回写 + 待办 + 纯 Apache-2.0 PDFBox/PDF.js 预览** |
 | **Omi Glass 视觉帧** | 绑定云端图像流程 | **BLE `19b10005` / `19b10006` JPEG 分片重组 + `POST /v1/vision/frames` 落盘与 Qdrant 索引** |
 | **会议室与团队协作** | 偏个人单机使用 | **`ReSpeaker XVF3800` 360° DOA 声纹融合、团队空间 RBAC、企微/飞书/钉钉/Slack 卡片、Obsidian 双向同步** |
@@ -103,6 +103,7 @@ docker compose up -d
   - 顶栏点击 **「开始录音」** 即可用电脑麦克风直连 `/v4/listen` 实时跳字幕，或点 **「导入音频」** 上传 `.wav` 录音自动完成声纹标人与摘要——**无需硬件即可 10 秒体验**。
   - 点击 **「设置 / MCP」** 可直接热切换 DeepSeek / 通义百炼 / 火山方舟 / OpenAI / Ollama 配置（无需重启容器），并一键复制 MCP 客户端接入配置。
 - **标准 MCP 接入端点**：`http://localhost:3000/mcp`（JSON-RPC 2.0 Streamable HTTP）
+- **官方 Omi App Custom STT 端点**：`ws://localhost:3000/v1/custom-stt`（支持官方 iOS / Android App 实时转写与离线录音同步）
 - **后端 REST 与实时音频流**：`http://localhost:8080`（`ws://localhost:8080/v4/listen`）
 - **Qdrant 向量控制台**：`http://localhost:6333/dashboard`
 
@@ -140,9 +141,17 @@ python scripts/download_clean_models.py --dry-run
 python scripts/package_offline_bundle.py --version v0.2.0
 ```
 
+### 官方 Omi App（iOS / Android）零改码直连（Custom STT）
+
+如果你已经在用官方 Omi iOS 或 Android App，无需重新编译或侧载，直接在 App 内进入 **Settings → Developer Settings → Transcription → Custom** 填入即可（Web 端「设置 / MCP」弹窗支持一键复制）：
+
+- **WebSocket 地址**：`ws://<你的服务器>:3000/v1/custom-stt?language=zh`（公网建议配 `wss://`）
+- **鉴权 Header**：`Authorization: Bearer <本地 JWT>`（同时兼容 `Authorization: Token <JWT>` 与 `X-API-Key`）
+- **协议特性**：严格按官方规范推送 `{"type":"Results","segments":[...]}`，支持 `{"type":"CloseStream"}` 优雅收尾，并原生兼容上游离线录音同步协议（`source=offline`、`recording_id` 首连秒级查重 `duplicate: true`、`recorded_at` 原录制时间轴保留，以及落库成功后才回发 `{"type":"Done"}` 防止丢音）。
+
 ### Android 伴生端 3 步连接指南
 
-1. 前往 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 下载预编译 **`omi-ai-companion-v0.3.0.apk`** 并安装到手机。
+1. 前往 [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) 下载预编译 **`omi-ai-companion-v0.3.1.apk`** 并安装到手机。
 2. 打开「我的」页，填写私有后端地址（如 `http://192.168.x.x:8080`），用 `admin` / `omi123456` 登录或注册新账号。
 3. 切回「设备」页扫描连接 Omi 吊坠 / Omi Glass / ESP32-S3（BLE GATT `19b10000-...`），或点击「模拟录制」无硬件体验全流程。
 

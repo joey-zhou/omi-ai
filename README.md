@@ -26,7 +26,7 @@
 ---
 
 > **Community Edition Notice**: `omi-ai` is an **independent, community-built self-hosted edition** compatible with [BasedHardware/omi](https://github.com/BasedHardware/omi) open-source wearables and protocols (not affiliated with or endorsed by BasedHardware).  
-> **v0.3.0 Available Now**: 15-second prebuilt GHCR Docker Compose stack, **Browser Live Mic & Audio Upload** (zero hardware required to start), built-in **MCP Server (`/mcp`)** for Claude / Cursor / Antigravity / Cherry Studio, Hot-Configurable LLM/ASR UI, Daily/Weekly Memory Digests, 360° DOA Conference Mode, Team Spaces RBAC, Obsidian Sync, and prebuilt zero-Firebase Android APK on [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases).
+> **v0.3.1 Available Now**: Direct **Official Omi App (iOS & Android) Custom Live STT & Saved Recordings** support (`WS /v1/custom-stt` with `Results` envelope, `recording_id` idempotency, `recorded_at` preservation & `Done` acks), 15-second prebuilt GHCR Docker Compose stack, **Browser Live Mic & Audio Upload** (zero hardware required), built-in **MCP Server (`/mcp`)** for Claude / Cursor / Antigravity / Cherry Studio, Hot-Configurable LLM/ASR UI, Daily/Weekly Digests, 360° DOA Conference Mode, Team Spaces RBAC, Obsidian Sync, and prebuilt zero-Firebase Android APK on [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases).
 
 ## Why `omi-ai`?
 
@@ -46,7 +46,7 @@
 | **Vector Memory Store** | Pinecone (managed cloud only) | **Qdrant** (100% local Docker container) |
 | **ASR & Speaker ID** | Deepgram / Speechmatics cloud | **Pure-CPU Local Sherpa-ONNX / Cloud ASR SPI + Local CPU Speaker ID (`Whiten + AS-Norm`)** |
 | **LLM Providers** | OpenAI-centric | **OpenAI-compatible, DeepSeek, Aliyun Bailian (Qwen), Volcengine, Ollama / vLLM** |
-| **Companion App** | Firebase-bound app hardcoded to `api.omi.me` | **Android-First Zero-Firebase Flutter BLE Companion (`mobile-ble/`, lock-screen Foreground Service + Release APK; iOS CI compile-check)** |
+| **Companion App** | Firebase-bound app hardcoded to `api.omi.me` | **Direct Official Omi iOS/Android App Custom STT (`WS /v1/custom-stt` + Saved Recordings `Done` acks) AND Zero-Firebase Flutter BLE Companion (`mobile-ble/`, Android Release APK)** |
 | **Web Review Workspace** | Minimal companion UI | **Vue 3.5 Three-Column Workspace: Timeline/Search + WaveSurfer Click-to-Seek + Speaker Rename + Action Items + Apache PDFBox/PDF.js Preview** |
 | **Omi Glass Vision** | Cloud-coupled image pipeline | **Local BLE `19b10005` / `19b10006` JPEG Reassembly + `POST /v1/vision/frames` + Qdrant Indexing** |
 | **Conference & Team Ops** | Personal mobile-only focus | **ReSpeaker XVF3800 360° DOA + Voiceprint Fusion, Team Spaces RBAC (`OWNER/EDITOR/VIEWER`), WeCom/Feishu/DingTalk/Slack Cards & Obsidian Sync** |
@@ -103,6 +103,7 @@ Once healthy:
   - Click **Start Recording (开始录音)** in the topbar to stream live browser mic audio directly to `/v4/listen`, or **Import Audio (导入音频)** to upload `.wav` recordings with instant speaker diarization—zero wearable hardware required to try!
   - Open **Settings / MCP (设置 / MCP)** to hot-configure DeepSeek / Qwen / Volcengine / OpenAI / Ollama keys without restarting Docker, inspect clean-room ONNX status, or copy your one-click MCP config.
 - **Standard MCP Endpoint**: `http://localhost:3000/mcp` (JSON-RPC 2.0 Streamable HTTP)
+- **Official Omi App Custom STT Endpoint**: `ws://localhost:3000/v1/custom-stt` (works with official iOS & Android Omi App live transcription and saved-recordings offline sync)
 - **Backend REST & WebSocket `/v4/listen`**: `http://localhost:8080` (`ws://localhost:8080/v4/listen`)
 - **Qdrant Vector Dashboard**: `http://localhost:6333/dashboard`
 
@@ -140,9 +141,17 @@ python scripts/download_clean_models.py --dry-run
 python scripts/package_offline_bundle.py --version v0.2.0
 ```
 
+### Connect the Official Omi App (iOS & Android) via Custom STT
+
+Already using the official Omi iOS or Android app? No need to recompile or sideload—point **Settings → Developer Settings → Transcription → Custom** directly at your self-hosted `omi-ai` node (copy-ready inside the Web UI's **Settings / MCP** modal):
+
+- **WebSocket URL**: `ws://<your-host>:3000/v1/custom-stt?language=en` (or `wss://...` behind TLS)
+- **Header**: `Authorization: Bearer <YOUR_LOCAL_JWT_TOKEN>` (also accepts `Authorization: Token <token>` or `X-API-Key`)
+- **Wire Compatibility**: Emits upstream `{"type":"Results","segments":[...]}` objects, handles `{"type":"CloseStream"}`, and natively supports the Saved Recordings offline backlog protocol (`source=offline`, `recording_id` deduplication with fast `duplicate: true` acks, `recorded_at` original timestamp preservation, and `{"type":"Done"}` confirmation only after durable persistence).
+
 ### Connect Android BLE Companion in 3 Steps
 
-1. Download **`omi-ai-companion-v0.3.0.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
+1. Download **`omi-ai-companion-v0.3.1.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
 2. Open the **Profile / Node** tab, enter your self-hosted LAN/domain URL (e.g. `http://192.168.x.x:8080`), and sign in with `admin` / `omi123456` (or register a new local user).
 3. Switch to the **Device** tab to scan & pair any Omi Pendant / Omi Glass / ESP32-S3 device over BLE GATT (`19b10000-...`)—or tap **Simulate** to test without hardware.
 
