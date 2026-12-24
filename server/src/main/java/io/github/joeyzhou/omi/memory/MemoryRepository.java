@@ -97,6 +97,14 @@ public class MemoryRepository {
                 conversationId);
     }
 
+    public void updateConversationTiming(long conversationId, long durationMs, Instant endedAt) {
+        jdbcTemplate.update(
+                "UPDATE omi_conversation SET duration_ms = ?, ended_at = ? WHERE id = ?",
+                Math.max(0L, durationMs),
+                Timestamp.from(endedAt == null ? Instant.now() : endedAt),
+                conversationId);
+    }
+
     public List<MemoryModels.TranscriptSegment> insertSegments(
             long conversationId,
             long userId,

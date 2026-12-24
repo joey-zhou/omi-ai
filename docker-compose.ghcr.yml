@@ -64,7 +64,12 @@ services:
       OMI_QDRANT_PORT: 6333
       OMI_JWT_SECRET: ${OMI_JWT_SECRET:-change-me-to-a-strong-random-32-byte-secret}
       OMI_ASR_PROVIDER: ${OMI_ASR_PROVIDER:-local-sherpa}
+      OMI_ASR_BASE_URL: ${OMI_ASR_BASE_URL:-http://local-asr:8000/v1}
       OMI_ASR_API_KEY: ${OMI_ASR_API_KEY:-}
+      OMI_ASR_MODEL: ${OMI_ASR_MODEL:-Systran/faster-whisper-small}
+      OMI_SHERPA_MODEL_DIR: ${OMI_SHERPA_MODEL_DIR:-/app/models/sherpa-asr}
+      OMI_WEBHOOK_SECRET: ${OMI_WEBHOOK_SECRET:-}
+      OMI_OBSIDIAN_VAULT_DIR: ${OMI_OBSIDIAN_VAULT_DIR:-/app/data/obsidian}
       OMI_LLM_PROVIDER: ${OMI_LLM_PROVIDER:-openai-compatible}
       OMI_LLM_BASE_URL: ${OMI_LLM_BASE_URL:-https://api.openai.com/v1}
       OMI_LLM_API_KEY: ${OMI_LLM_API_KEY:-}
@@ -78,6 +83,20 @@ services:
     volumes:
       - ./models:/app/models:ro
       - ./data:/app/data
+
+  local-asr:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    container_name: omi-ai-local-asr
+    profiles: ["local-asr"]
+    restart: unless-stopped
+    ports:
+      - "${LOCAL_ASR_PORT:-8000}:8000"
+    environment:
+      WHISPER__INFERENCE_DEVICE: cpu
+      WHISPER__COMPUTE_TYPE: int8
+      PRELOAD_MODELS: '["${LOCAL_ASR_MODEL:-Systran/faster-whisper-small}"]'
+    volumes:
+      - local_asr_cache:/home/ubuntu/.cache/huggingface/hub
 
   omi-ai-web:
     image: ghcr.io/joey-zhou/omi-ai-web:${OMI_IMAGE_TAG:-latest}
@@ -93,3 +112,4 @@ volumes:
   mysql_data:
   redis_data:
   qdrant_data:
+  local_asr_cache:

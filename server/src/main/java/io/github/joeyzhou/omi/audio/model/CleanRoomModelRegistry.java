@@ -19,7 +19,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * Clean-room ONNX audio model registry enforcing strict permissive-license compliance
- * ({@code Apache-2.0}, {@code MIT}, {@code CC0-1.0}, {@code BSD-3-Clause}) and optional SHA256 verification.
+ * ({@code Apache-2.0}, {@code MIT}, {@code CC0-1.0}, {@code BSD-3-Clause}, {@code CC-BY-4.0})
+ * and optional SHA256 verification.
  * Any model pack declaring NC/ND/AGPL/GPL licenses or restricted corpora is rejected before loading.
  */
 @Service
@@ -28,7 +29,7 @@ public class CleanRoomModelRegistry {
     private static final Logger log = LoggerFactory.getLogger(CleanRoomModelRegistry.class);
 
     private static final Set<String> ALLOWED_LICENSES = Set.of(
-            "apache-2.0", "mit", "cc0-1.0", "bsd-3-clause", "bsd-2-clause");
+            "apache-2.0", "mit", "cc0-1.0", "bsd-3-clause", "bsd-2-clause", "cc-by-4.0");
 
     private static final List<String> FORBIDDEN_TOKENS = List.of(
             "cc-by-nc", "by-nc", "by-nd", "nc-nd", "agpl", "gpl", "st-cmds", "ramc", "non-commercial", "proprietary");
@@ -114,11 +115,35 @@ public class CleanRoomModelRegistry {
 
     private List<ModelPackStatus> defaultRuntimeStatus() {
         OmiProperties.Audio audio = properties.getAudio();
+        OmiProperties.Asr asr = properties.getAsr();
         return List.of(
-                probeSlot("vad", "Silero VAD", "MIT", "snakers4/silero-vad", audio.getSileroVadModelPath()),
+                probeSlot("vad", "Silero VAD v5", "MIT", "onnx-community/silero-vad", audio.getSileroVadModelPath()),
+                probeSlot("speaker", "NVIDIA NeMo TitaNet-Small", "CC-BY-4.0",
+                        "csukuangfj/speaker-embedding-models", audio.getSpeakerModelPath()),
+                probeAsrSlot(asr.getSherpaModelDir()),
                 probeSlot("endpoint", "Bilingual Acoustic Endpointing", "Apache-2.0", "", audio.getEndpointModelPath()),
-                probeSlot("separator", "Clean-Room Speech Separator", "Apache-2.0", "", audio.getSeparatorModelPath()),
-                probeSlot("speaker", "Clean-Room ERes2NetV2 Speaker", "Apache-2.0", "", audio.getSpeakerModelPath()));
+                probeSlot("separator", "Clean-Room Speech Separator", "Apache-2.0", "", audio.getSeparatorModelPath()));
+    }
+
+    private ModelPackStatus probeAsrSlot(String dirStr) {
+        Path dir = dirStr == null || dirStr.isBlank() ? Path.of("./models/sherpa-asr") : Path.of(dirStr);
+        boolean installed = false;
+        if (Files.isDirectory(dir)) {
+            try (var stream = Files.list(dir)) {
+                installed = stream.anyMatch(p -> p.getFileName().toString().endsWith(".onnx"));
+            } catch (IOException ignored) {
+                installed = false;
+            }
+        }
+        return new ModelPackStatus(
+                "asr",
+                "Sherpa-ONNX Whisper-Tiny / Zipformer",
+                "MIT",
+                "csukuangfj/sherpa-onnx-whisper-tiny",
+                dir.toString(),
+                true,
+                installed,
+                installed ? "ACTIVE_ONNX" : "MISSING_WEIGHTS");
     }
 
     private ModelPackStatus probeSlot(String role, String name, String license, String hfRepo, String pathStr) {

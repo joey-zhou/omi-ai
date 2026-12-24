@@ -14,7 +14,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-ALLOWED_LICENSES = {"apache-2.0", "mit", "cc0-1.0", "bsd-3-clause", "bsd-2-clause"}
+ALLOWED_LICENSES = {"apache-2.0", "mit", "cc0-1.0", "bsd-3-clause", "bsd-2-clause", "cc-by-4.0"}
 FORBIDDEN_TOKENS = ("cc-by-nc", "by-nc", "by-nd", "nc-nd", "agpl", "gpl", "st-cmds", "ramc", "non-commercial", "proprietary")
 
 
@@ -63,7 +63,10 @@ def main():
             sys.exit(1)
 
         url = str(item.get("download_url", "")).strip()
-        target = out_dir / item["file"]
+        target = (out_dir / item["file"]).resolve()
+        if not target.is_relative_to(out_dir.resolve()):
+            print(f"[REJECTED] Unsafe target path in manifest: {item['file']}", file=sys.stderr)
+            sys.exit(1)
         if not url:
             print(f"[SKIP]     {name} ({role}, {item['license']}): optional local slot ({target})")
             continue
@@ -74,8 +77,9 @@ def main():
             continue
 
         print(f"[DOWNLOAD] {name} -> {target}")
-        req = urllib.request.Request(resolved_url, headers={"User-Agent": "omi-ai-model-loader/0.2"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(resolved_url, headers={"User-Agent": "omi-ai-model-loader/0.4"})
+        with urllib.request.urlopen(req, timeout=180) as resp:
             target.write_bytes(resp.read())
 
         expected = str(item.get("sha256", "")).strip().lower()

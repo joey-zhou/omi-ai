@@ -67,7 +67,7 @@ omi:
     inference-threads: ${OMI_INFERENCE_THREADS:2}
     inference-queue-capacity: ${OMI_INFERENCE_QUEUE_CAPACITY:64}
     silero-vad-model-path: ${OMI_SILERO_VAD_MODEL_PATH:./models/silero_vad.onnx}
-    speaker-model-path: ${OMI_SPEAKER_MODEL_PATH:./models/eres2netv2_clean.onnx}
+    speaker-model-path: ${OMI_SPEAKER_MODEL_PATH:./models/nemo_en_titanet_small.onnx}
     endpoint-model-path: ${OMI_ENDPOINT_MODEL_PATH:./models/endpoint_clean.onnx}
     separator-model-path: ${OMI_SEPARATOR_MODEL_PATH:./models/separator_clean.onnx}
     models-manifest-path: ${OMI_MODELS_MANIFEST_PATH:./models/manifest.json}
@@ -85,7 +85,11 @@ omi:
     base-url: ${OMI_ASR_BASE_URL:https://api.openai.com/v1}
     api-key: ${OMI_ASR_API_KEY:}
     model: ${OMI_ASR_MODEL:whisper-1}
-    sherpa-model-dir: ${OMI_SHERPA_MODEL_DIR:./models/sherpa-paraformer}
+    sherpa-model-dir: ${OMI_SHERPA_MODEL_DIR:./models/sherpa-asr}
+  webhook:
+    secret: ${OMI_WEBHOOK_SECRET:}
+  obsidian:
+    vault-dir: ${OMI_OBSIDIAN_VAULT_DIR:./data/obsidian}
   llm:
     provider: ${OMI_LLM_PROVIDER:openai-compatible}
     base-url: ${OMI_LLM_BASE_URL:https://api.openai.com/v1}

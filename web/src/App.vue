@@ -40,6 +40,7 @@ import {
   clearStoredSession,
   fetchConversationDetail,
   fetchWorkspaceConversations,
+  getRuntimeSettings,
   importObsidianMarkdown,
   listAttachments,
   listConversationFrames,
@@ -98,7 +99,11 @@ const activeSpaceId = ref<number | null>(null);
 const spaceModalOpen = ref(false);
 const webhookModalOpen = ref(false);
 const settingsModalOpen = ref(false);
+const settingsInitialTab = ref<'llm' | 'models' | 'mcp'>('llm');
+const asrReady = ref(true);
+const asrStatusMessage = ref('');
 const digestModalOpen = ref(false);
+const modelPullCommand = 'python scripts/download_clean_models.py --hf-endpoint https://hf-mirror.com';
 const mdImportRef = ref<HTMLInputElement | null>(null);
 const importingMd = ref(false);
 const liveRecording = ref(false);
@@ -252,8 +257,33 @@ async function loadSpaces() {
   }
 }
 
+async function loadRuntimeStatus() {
+  if (!token.value) return;
+  try {
+    const cfg = await getRuntimeSettings(token.value);
+    asrReady.value = cfg.asrReady;
+    asrStatusMessage.value = cfg.asrStatusMessage;
+  } catch {
+    // Non-blocking readiness check
+  }
+}
+
+async function copyModelPullCommand() {
+  try {
+    await navigator.clipboard.writeText(modelPullCommand);
+    message.success('已复制洁净模型拉取命令');
+  } catch {
+    message.warning(`请手动执行：${modelPullCommand}`);
+  }
+}
+
+function openAsrSettings() {
+  settingsInitialTab.value = 'llm';
+  settingsModalOpen.value = true;
+}
+
 async function loadWorkspace() {
-  await Promise.all([loadSpaces(), loadTimeline(false), loadKnownSpeakers()]);
+  await Promise.all([loadSpaces(), loadTimeline(false), loadKnownSpeakers(), loadRuntimeStatus()]);
 }
 
 function onSpaceSwitch(val: number | string | null) {
@@ -517,7 +547,7 @@ onMounted(() => {
             </template>
           </a-dropdown>
           <input ref="mdImportRef" type="file" accept=".md,text/markdown,text/plain" style="display: none" @change="onMdPicked" />
-          <a-button size="small" @click="settingsModalOpen = true">
+          <a-button size="small" @click="settingsInitialTab = 'llm'; settingsModalOpen = true">
             <template #icon><SettingOutlined /></template>
             设置 / MCP
           </a-button>
@@ -531,6 +561,14 @@ onMounted(() => {
           </a-button>
         </div>
       </header>
+
+      <div v-if="!asrReady" class="asr-alert-banner">
+        <span>{{ asrStatusMessage || '语音转写未就绪：未挂载本地 ASR 权重且未配置服务 Key，不会生成模拟文本。' }}</span>
+        <div class="asr-alert-actions">
+          <a-button size="small" @click="copyModelPullCommand">复制拉取命令</a-button>
+          <a-button size="small" type="primary" @click="openAsrSettings">配置 Key / 本地侧车</a-button>
+        </div>
+      </div>
 
       <main class="omi-workspace">
         <!-- Left Column: Timeline & Global Semantic Search -->
@@ -888,9 +926,11 @@ onMounted(() => {
         :token="token"
         :active-space-id="activeSpaceId"
         :settings-modal-open="settingsModalOpen"
+        :initial-settings-tab="settingsInitialTab"
         :digest-modal-open="digestModalOpen"
         @update:settings-modal-open="(v) => (settingsModalOpen = v)"
         @update:digest-modal-open="(v) => (digestModalOpen = v)"
+        @settings-updated="(view) => { asrReady = view.asrReady; asrStatusMessage = view.asrStatusMessage; }"
       />
 
       <!-- Omi Glass Frame Lightbox Modal -->
@@ -1392,5 +1432,24 @@ onMounted(() => {
   justify-content: space-between;
   font-size: 12px;
   color: #64748b;
+}
+
+.asr-alert-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 18px;
+  background: #fffbeb;
+  border-bottom: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+
+.asr-alert-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 </style>

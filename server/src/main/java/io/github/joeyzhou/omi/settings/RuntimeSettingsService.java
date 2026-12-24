@@ -1,5 +1,6 @@
 package io.github.joeyzhou.omi.settings;
 
+import io.github.joeyzhou.omi.audio.AsrRouter;
 import io.github.joeyzhou.omi.config.OmiProperties;
 import jakarta.annotation.PostConstruct;
 import java.util.LinkedHashMap;
@@ -23,14 +24,17 @@ public class RuntimeSettingsService {
 
     private final JdbcTemplate jdbcTemplate;
     private final OmiProperties properties;
+    private final AsrRouter asrRouter;
     private final RestClient restClient;
 
     public RuntimeSettingsService(
             JdbcTemplate jdbcTemplate,
             OmiProperties properties,
+            AsrRouter asrRouter,
             RestClient.Builder restClientBuilder) {
         this.jdbcTemplate = jdbcTemplate;
         this.properties = properties;
+        this.asrRouter = asrRouter;
         this.restClient = restClientBuilder.build();
     }
 
@@ -55,6 +59,7 @@ public class RuntimeSettingsService {
     public synchronized RuntimeSettingsView getMaskedView() {
         OmiProperties.Llm llm = properties.getLlm();
         OmiProperties.Asr asr = properties.getAsr();
+        AsrRouter.AsrStatus asrStatus = asrRouter.inspectStatus();
         return new RuntimeSettingsView(
                 llm.getProvider(),
                 llm.getBaseUrl(),
@@ -65,7 +70,10 @@ public class RuntimeSettingsService {
                 asr.getBaseUrl(),
                 asr.getModel(),
                 maskSecret(asr.getApiKey()),
-                hasSecret(asr.getApiKey()));
+                hasSecret(asr.getApiKey()),
+                asrStatus.ready(),
+                asrStatus.mode(),
+                asrStatus.message());
     }
 
     public synchronized RuntimeSettingsView update(RuntimeSettingsUpdate req) {
@@ -170,7 +178,10 @@ public class RuntimeSettingsService {
             String asrBaseUrl,
             String asrModel,
             String asrApiKeyMasked,
-            boolean asrConfigured) {
+            boolean asrConfigured,
+            boolean asrReady,
+            String asrMode,
+            String asrStatusMessage) {
     }
 
     public record RuntimeSettingsUpdate(

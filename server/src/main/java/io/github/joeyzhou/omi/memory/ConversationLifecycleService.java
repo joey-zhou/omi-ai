@@ -145,7 +145,87 @@ public class ConversationLifecycleService {
         return aiGateway.answerWithMemories(question, matches);
     }
 
-    private void indexConversationVectors(
+    /**
+     * Persists a pre-structured external memory (e.g. from the official Omi App Developer Webhook),
+     * indexes its segments and summary in Qdrant, and triggers configured outbound webhook cards.
+     */
+    public ExternalMemoryResult finalizeExternalMemory(
+            long userId,
+            String deviceId,
+            String source,
+            String language,
+            String title,
+            String summary,
+            Instant startedAt,
+            Instant endedAt,
+            List<MemoryModels.DraftSegment> segments,
+            List<String> actionItems) {
+        Instant now = Instant.now();
+        Instant effectiveStart = startedAt == null ? now : startedAt;
+        Instant effectiveEnd = endedAt == null ? effectiveStart : endedAt;
+        long durationMs = Math.max(0L, effectiveEnd.toEpochMilli() - effectiveStart.toEpochMilli());
+        if (durationMs == 0L && segments != null && !segments.isEmpty()) {
+            durationMs = segments.stream().mapToLong(MemoryModels.DraftSegment::endMs).max().orElse(0L);
+            effectiveEnd = effectiveStart.plusMillis(durationMs);
+        }
+
+        long conversationId = memoryRepository.createConversation(
+                userId, null, deviceId, source, language, "COMPLETED", effectiveStart);
+        List<MemoryModels.TranscriptSegment> savedSegments = memoryRepository.insertSegments(
+                conversationId, userId, segments == null ? List.of() : segments);
+
+        String effectiveTitle = title == null ? "" : title.trim();
+        String effectiveSummary = summary == null ? "" : summary.trim();
+        List<String> effectiveActions = actionItems == null ? List.of() : actionItems;
+
+        if (effectiveTitle.isBlank() || effectiveSummary.isBlank()) {
+            String fullTranscript = savedSegments.stream()
+                    .map(s -> s.speakerLabel() + ": " + s.text())
+                    .collect(Collectors.joining("\n"));
+            if (!fullTranscript.isBlank()) {
+                MemoryModels.ExtractionResult extracted = aiGateway.extractConversationInsights(fullTranscript, language);
+                if (effectiveTitle.isBlank()) {
+                    effectiveTitle = extracted.title();
+                }
+                if (effectiveSummary.isBlank()) {
+                    effectiveSummary = extracted.summary();
+                }
+                if (effectiveActions.isEmpty()) {
+                    effectiveActions = extracted.actionItems();
+                }
+            }
+        }
+        if (effectiveTitle.isBlank()) {
+            effectiveTitle = "Omi Webhook Memory #" + conversationId;
+        }
+
+        memoryRepository.updateConversationFinalized(
+                conversationId, effectiveTitle, effectiveSummary, "COMPLETED", null, durationMs, effectiveEnd);
+        memoryRepository.insertActionItems(conversationId, userId, effectiveActions);
+
+        int indexedPoints = indexConversationVectors(
+                userId,
+                null,
+                conversationId,
+                new MemoryModels.ExtractionResult(effectiveTitle, effectiveSummary, effectiveActions),
+                savedSegments,
+                effectiveStart.getEpochSecond());
+
+        webhookDeliveryService.dispatchConversationAsync(
+                userId,
+                null,
+                new WebhookCardFormatter.CardPayload(
+                        conversationId,
+                        effectiveTitle,
+                        effectiveSummary,
+                        deviceId == null || deviceId.isBlank() ? source : deviceId,
+                        effectiveActions));
+        log.info("Finalized external webhook memory id={} user={} segments={} actions={} qdrantPoints={}",
+                conversationId, userId, savedSegments.size(), effectiveActions.size(), indexedPoints);
+        return new ExternalMemoryResult(conversationId, savedSegments.size(), effectiveActions.size(), indexedPoints);
+    }
+
+    private int indexConversationVectors(
             long userId,
             Long spaceId,
             long conversationId,
@@ -191,9 +271,18 @@ public class ConversationLifecycleService {
         if (!points.isEmpty()) {
             try {
                 qdrantClient.upsertPoints(points);
+                return points.size();
             } catch (RuntimeException ex) {
                 log.error("Failed to index {} points into Qdrant for conversation {}", points.size(), conversationId, ex);
             }
         }
+        return 0;
+    }
+
+    public record ExternalMemoryResult(
+            long conversationId,
+            int segmentCount,
+            int actionItemCount,
+            int qdrantIndexedCount) {
     }
 }

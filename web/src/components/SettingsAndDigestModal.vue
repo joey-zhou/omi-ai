@@ -24,11 +24,13 @@ const props = defineProps<{
   activeSpaceId: number | null;
   settingsModalOpen: boolean;
   digestModalOpen: boolean;
+  initialSettingsTab?: 'llm' | 'models' | 'mcp';
 }>();
 
 const emit = defineEmits<{
   (e: 'update:settingsModalOpen', val: boolean): void;
   (e: 'update:digestModalOpen', val: boolean): void;
+  (e: 'settingsUpdated', view: RuntimeSettingsView): void;
 }>();
 
 const settingsTab = ref<'llm' | 'models' | 'mcp'>('llm');
@@ -67,6 +69,29 @@ const customSttWsUrl = computed(() => {
 });
 
 const customSttHeader = computed(() => `Authorization: Bearer ${props.token}`);
+
+const transcriptWebhookUrl = computed(() => {
+  return `${window.location.origin}/v1/webhooks/omi/transcript?token=${encodeURIComponent(props.token)}`;
+});
+
+const memoryWebhookUrl = computed(() => {
+  return `${window.location.origin}/v1/webhooks/omi/memory?token=${encodeURIComponent(props.token)}`;
+});
+
+const modelPullCommand = 'python scripts/download_clean_models.py --hf-endpoint https://hf-mirror.com';
+const sidecarUpCommand = 'OMI_ASR_PROVIDER=local-sidecar docker compose --profile local-asr up -d';
+
+function onAsrProviderChange(val: string) {
+  asrProvider.value = val;
+  if (val === 'local-sidecar') {
+    if (!asrBaseUrl.value || asrBaseUrl.value.includes('api.openai.com')) {
+      asrBaseUrl.value = 'http://local-asr:8000/v1';
+    }
+    if (!asrModel.value || asrModel.value === 'whisper-1') {
+      asrModel.value = 'Systran/faster-whisper-small';
+    }
+  }
+}
 
 const mcpSnippet = computed(() => {
   const endpoint = `${window.location.origin}/mcp`;
@@ -127,6 +152,7 @@ async function saveRuntimeConfig() {
     settings.value = updated;
     llmApiKey.value = updated.llmApiKeyMasked;
     asrApiKey.value = updated.asrApiKeyMasked;
+    emit('settingsUpdated', updated);
     message.success('配置已保存并热生效，无需重启服务');
   } catch (err) {
     message.error(err instanceof Error ? err.message : '保存配置失败');
@@ -205,6 +231,9 @@ watch(
   () => props.settingsModalOpen,
   (open) => {
     if (open) {
+      if (props.initialSettingsTab) {
+        settingsTab.value = props.initialSettingsTab;
+      }
       void loadSettingsAndModels();
     }
   }
@@ -267,10 +296,29 @@ watch(
       </div>
 
       <div class="cfg-card">
-        <div class="cfg-title" style="margin-bottom: 8px">语音转写引擎（ASR）</div>
+        <div class="cfg-head">
+          <span class="cfg-title">语音转写引擎（ASR）</span>
+          <span v-if="settings" class="status-pill" :class="{ active: settings.asrReady }">
+            {{ settings.asrReady ? '已就绪' : '未就绪' }}
+          </span>
+        </div>
+        <div v-if="settings && !settings.asrReady" class="asr-warn-inline">
+          <span>{{ settings.asrStatusMessage }}</span>
+          <div style="display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap">
+            <a-button size="small" @click="copyText(modelPullCommand, '洁净模型拉取命令')">
+              <template #icon><CopyOutlined /></template>
+              复制一键拉取模型命令
+            </a-button>
+            <a-button size="small" @click="copyText(sidecarUpCommand, 'local-asr 启动命令')">
+              <template #icon><CopyOutlined /></template>
+              复制 CPU 侧车启动命令
+            </a-button>
+          </div>
+        </div>
         <div class="cfg-grid">
-          <a-select v-model:value="asrProvider">
+          <a-select :value="asrProvider" @change="onAsrProviderChange">
             <a-select-option value="local-sherpa">纯本地 Sherpa-ONNX (CPU)</a-select-option>
+            <a-select-option value="local-sidecar">本地 OpenAI 兼容侧车 (local-asr / 零 Key)</a-select-option>
             <a-select-option value="openai">OpenAI / 兼容云端 Whisper</a-select-option>
             <a-select-option value="aliyun">通义百炼兼容接口</a-select-option>
             <a-select-option value="volcengine">火山兼容接口</a-select-option>
@@ -281,7 +329,7 @@ watch(
         <a-input-password
           v-model:value="asrApiKey"
           addon-before="ASR Key"
-          placeholder="纯本地模式可留空"
+          placeholder="纯本地或 local-sidecar 模式可留空"
           style="margin-top: 8px"
         />
       </div>
@@ -330,6 +378,29 @@ watch(
         <div class="kv-copy-row" style="margin-top: 6px">
           <code class="kv-code">{{ customSttHeader }}</code>
           <a-button size="small" @click="copyText(customSttHeader, '鉴权 Header')">复制 Header</a-button>
+        </div>
+      </div>
+
+      <div class="cfg-card">
+        <div class="cfg-head">
+          <span class="cfg-title"><ApiOutlined style="color: #1d63ed" /> 官方 Omi App Developer Webhook 接收端</span>
+        </div>
+        <div class="cfg-muted" style="margin-bottom: 8px">
+          粘贴至官方 Omi App Developer Webhook 即可实时入库与归档（自动同步 MySQL、Qdrant 与 Obsidian）；配置 <code>OMI_WEBHOOK_SECRET</code> 后可改用 <code>?uid=用户名&amp;secret=密钥</code>。
+        </div>
+        <div class="kv-copy-row">
+          <code class="kv-code">{{ transcriptWebhookUrl }}</code>
+          <a-button size="small" type="primary" ghost @click="copyText(transcriptWebhookUrl, 'Transcript Webhook URL')">
+            <template #icon><CopyOutlined /></template>
+            复制转写 URL
+          </a-button>
+        </div>
+        <div class="kv-copy-row" style="margin-top: 6px">
+          <code class="kv-code">{{ memoryWebhookUrl }}</code>
+          <a-button size="small" type="primary" ghost @click="copyText(memoryWebhookUrl, 'Memory Webhook URL')">
+            <template #icon><CopyOutlined /></template>
+            复制记忆 URL
+          </a-button>
         </div>
       </div>
 
@@ -451,6 +522,17 @@ watch(
 .cfg-muted {
   font-size: 12.5px;
   color: #475569;
+  line-height: 1.5;
+}
+
+.asr-warn-inline {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 12px;
   line-height: 1.5;
 }
 

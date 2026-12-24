@@ -26,7 +26,7 @@
 ---
 
 > **Community Edition Notice**: `omi-ai` is an **independent, community-built self-hosted edition** compatible with [BasedHardware/omi](https://github.com/BasedHardware/omi) open-source wearables and protocols (not affiliated with or endorsed by BasedHardware).  
-> **v0.3.1 Available Now**: Direct **Official Omi App (iOS & Android) Custom Live STT & Saved Recordings** support (`WS /v1/custom-stt` with `Results` envelope, `recording_id` idempotency, `recorded_at` preservation & `Done` acks), 15-second prebuilt GHCR Docker Compose stack, **Browser Live Mic & Audio Upload** (zero hardware required), built-in **MCP Server (`/mcp`)** for Claude / Cursor / Antigravity / Cherry Studio, Hot-Configurable LLM/ASR UI, Daily/Weekly Digests, 360° DOA Conference Mode, Team Spaces RBAC, Obsidian Sync, and prebuilt zero-Firebase Android APK on [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases).
+> **v0.4.0 Available Now**: Real pure-CPU **Sherpa-ONNX ASR** (`net.dreamlu:mica-sherpa-onnx`, Whisper-Tiny int8 / streaming Zipformer zh-en — **zero fake placeholder transcripts**), zero-GPU `docker compose --profile local-asr` OpenAI-compatible CPU sidecar (`ghcr.io/speaches-ai/speaches:latest-cpu`), verified clean-room downloadable URLs in `docs/models.manifest.example.json` (`Silero VAD v5`, `NeMo TitaNet-Small`, `Whisper-Tiny int8`), explicit Web UI readiness alert with one-click pull / Key config, and **Official Omi App Developer Webhook** receivers (`POST /v1/webhooks/omi/transcript` & `POST /v1/webhooks/omi/memory` syncing MySQL + Qdrant + Obsidian with JWT or `uid + secret` auth & idempotency).
 
 ## Why `omi-ai`?
 
@@ -44,9 +44,9 @@
 |---|---|---|
 | **Auth & Primary DB** | Firebase Auth + Firestore | **MySQL 8.4 + Local HS256 JWT** (zero Google Cloud) |
 | **Vector Memory Store** | Pinecone (managed cloud only) | **Qdrant** (100% local Docker container) |
-| **ASR & Speaker ID** | Deepgram / Speechmatics cloud | **Pure-CPU Local Sherpa-ONNX / Cloud ASR SPI + Local CPU Speaker ID (`Whiten + AS-Norm`)** |
+| **ASR & Speaker ID** | Deepgram / Speechmatics cloud | **Pure-CPU Sherpa-ONNX (Whisper-Tiny int8 / Zipformer zh-en) OR Zero-GPU `--profile local-asr` Sidecar (`speaches:latest-cpu`) + Local Speaker ID (`NeMo TitaNet-Small` / `Whiten + AS-Norm`)** |
 | **LLM Providers** | OpenAI-centric | **OpenAI-compatible, DeepSeek, Aliyun Bailian (Qwen), Volcengine, Ollama / vLLM** |
-| **Companion App** | Firebase-bound app hardcoded to `api.omi.me` | **Direct Official Omi iOS/Android App Custom STT (`WS /v1/custom-stt` + Saved Recordings `Done` acks) AND Zero-Firebase Flutter BLE Companion (`mobile-ble/`, Android Release APK)** |
+| **Companion App** | Firebase-bound app hardcoded to `api.omi.me` | **Official Omi iOS/Android App Custom STT (`WS /v1/custom-stt`) + Developer Webhooks (`POST /v1/webhooks/omi/{transcript,memory}`) + Zero-Firebase Flutter BLE Companion (`mobile-ble/`)** |
 | **Web Review Workspace** | Minimal companion UI | **Vue 3.5 Three-Column Workspace: Timeline/Search + WaveSurfer Click-to-Seek + Speaker Rename + Action Items + Apache PDFBox/PDF.js Preview** |
 | **Omi Glass Vision** | Cloud-coupled image pipeline | **Local BLE `19b10005` / `19b10006` JPEG Reassembly + `POST /v1/vision/frames` + Qdrant Indexing** |
 | **Conference & Team Ops** | Personal mobile-only focus | **ReSpeaker XVF3800 360° DOA + Voiceprint Fusion, Team Spaces RBAC (`OWNER/EDITOR/VIEWER`), WeCom/Feishu/DingTalk/Slack Cards & Obsidian Sync** |
@@ -98,12 +98,25 @@ cp .env.example .env
 docker compose up -d
 ```
 
+**Option C — With Zero-GPU CPU Local ASR Sidecar (`speaches:latest-cpu`, OpenAI-compatible):**
+
+```bash
+OMI_ASR_PROVIDER=local-sidecar docker compose --profile local-asr up -d
+```
+
+Or pull clean-room ONNX weights (`Silero VAD v5`, `NeMo TitaNet-Small`, `Sherpa-ONNX Whisper-Tiny int8`) directly into `./models/` for in-process pure-CPU inference:
+
+```bash
+python scripts/download_clean_models.py --hf-endpoint https://hf-mirror.com
+```
+
 Once healthy:
 - **Web Three-Column Workspace**: `http://localhost:3000` (default local account: `admin` / `omi123456`)
   - Click **Start Recording (开始录音)** in the topbar to stream live browser mic audio directly to `/v4/listen`, or **Import Audio (导入音频)** to upload `.wav` recordings with instant speaker diarization—zero wearable hardware required to try!
   - Open **Settings / MCP (设置 / MCP)** to hot-configure DeepSeek / Qwen / Volcengine / OpenAI / Ollama keys without restarting Docker, inspect clean-room ONNX status, or copy your one-click MCP config.
 - **Standard MCP Endpoint**: `http://localhost:3000/mcp` (JSON-RPC 2.0 Streamable HTTP)
 - **Official Omi App Custom STT Endpoint**: `ws://localhost:3000/v1/custom-stt` (works with official iOS & Android Omi App live transcription and saved-recordings offline sync)
+- **Official Omi App Developer Webhooks**: `http://localhost:3000/v1/webhooks/omi/transcript` & `http://localhost:3000/v1/webhooks/omi/memory` (copyable with token inside **Settings / MCP**)
 - **Backend REST & WebSocket `/v4/listen`**: `http://localhost:8080` (`ws://localhost:8080/v4/listen`)
 - **Qdrant Vector Dashboard**: `http://localhost:6333/dashboard`
 
@@ -148,6 +161,7 @@ Already using the official Omi iOS or Android app? No need to recompile or sidel
 - **WebSocket URL**: `ws://<your-host>:3000/v1/custom-stt?language=en` (or `wss://...` behind TLS)
 - **Header**: `Authorization: Bearer <YOUR_LOCAL_JWT_TOKEN>` (also accepts `Authorization: Token <token>` or `X-API-Key`)
 - **Wire Compatibility**: Emits upstream `{"type":"Results","segments":[...]}` objects, handles `{"type":"CloseStream"}`, and natively supports the Saved Recordings offline backlog protocol (`source=offline`, `recording_id` deduplication with fast `duplicate: true` acks, `recorded_at` original timestamp preservation, and `{"type":"Done"}` confirmation only after durable persistence).
+- **Developer Webhooks (`POST /v1/webhooks/omi/transcript` & `/memory`)**: Paste copy-ready URLs from **Settings / MCP** into the official Omi App Developer Webhook settings. Supports `Authorization: Bearer <jwt>`, `?token=<jwt>`, or `OMI_WEBHOOK_SECRET` + `?uid=<userId|username>&secret=<secret>`. Transcript webhooks deduplicate retried segments per `session_id`; memory webhooks deduplicate by `id` and sync atomically into **MySQL + Qdrant + Obsidian Vault (`./data/obsidian`)**.
 
 ### Connect Android BLE Companion in 3 Steps
 
@@ -198,7 +212,10 @@ For complete protocol documentation (BLE GATT UUIDs, audio codec IDs `0/1/10/11/
 
 ---
 
-## Implemented Capabilities (`v0.3.0`)
+## Implemented Capabilities (`v0.4.0`)
+
+- [x] **Real Pure-CPU Sherpa-ONNX ASR & Zero-GPU Sidecar**: Replaced all placeholder stubs with real `com.k2fsa.sherpa.onnx` CPU inference (Whisper-Tiny int8 MIT / streaming Zipformer zh-en Apache-2.0), optional `docker compose --profile local-asr` OpenAI-compatible sidecar (`speaches:latest-cpu`), verified clean-room URLs in [docs/models.manifest.example.json](docs/models.manifest.example.json), and explicit Web UI warning banners when weights or keys are absent.
+- [x] **Official Omi App Developer Webhooks**: `POST /v1/webhooks/omi/transcript` (incremental segment dedupe) and `POST /v1/webhooks/omi/memory` (MySQL + Qdrant + Obsidian disk vault sync), supporting JWT or constant-time `OMI_WEBHOOK_SECRET` + `uid` auth and one-click URL copying in **Settings / MCP**.
 
 - [x] **Zero-Cloud Core Stack**: MySQL 8.4 + Flyway migrations + Redis 7.4 + Qdrant + local HS256 JWT (zero Firebase, zero Pinecone) + 15s GHCR prebuilt Docker images.
 - [x] **Browser Live Mic & Audio Upload**: Stream microphone PCM directly from the browser to `/v4/listen` with live subtitles, or upload `.wav`/`.pcm`/`.mp3`/`.m4a` recordings (`POST /v1/conversations/upload-audio`) with pure-Java multi-rate resampling and speaker diarization.
@@ -254,8 +271,9 @@ omi-ai/
 
 - **`v0.1.0` (Shipped)**: Standalone zero-cloud backend, `/v4/listen` multi-codec streaming, idempotent offline sync, local CPU speaker diarization + retroactive rename, Vue 3.5 three-column waveform/PDF workspace, Omi Glass JPEG pipeline, and zero-Firebase Android Release APK.
 - **`v0.2.0` (Shipped)**: Clean-room ONNX model pack registry & HuggingFace guide ([docs/MODELS.md](docs/MODELS.md)), ReSpeaker XVF3800 360° DOA + voiceprint spatial conference mode, WeCom/Feishu/DingTalk/Slack webhook cards, Team Shared Knowledge Spaces RBAC, Obsidian bidirectional Markdown/Vault sync, and air-gapped offline bundle packager.
-- **`v0.3.0` (Shipped)**: Browser live microphone recording (`/v4/listen`) & audio file upload, standard Streamable HTTP MCP Server (`POST /mcp` · 5 voice-memory tools), hot-configurable LLM/ASR Web UI, Daily/Weekly Memory Digests, and prebuilt GHCR Docker images.
-- **`v0.4` (Next)**: Native bundled CPU Sherpa-ONNX SenseVoice/Paraformer auto-download pack, mobile space switcher, and multi-language real-time translation overlay.
+- **`v0.3.0` / `v0.3.1` (Shipped)**: Browser live microphone recording (`/v4/listen`) & audio file upload, standard Streamable HTTP MCP Server (`POST /mcp` · 5 voice-memory tools), hot-configurable LLM/ASR Web UI, Daily/Weekly Memory Digests, GHCR prebuilt Docker images, and Official Omi App Custom STT (`WS /v1/custom-stt`).
+- **`v0.4.0` (Shipped)**: Real pure-CPU Sherpa-ONNX ASR (zero fake placeholder transcripts), zero-GPU `docker compose --profile local-asr` CPU sidecar, real verified clean-room model manifest (`Silero VAD v5`, `NeMo TitaNet-Small`, `Whisper-Tiny int8`), explicit Web UI ASR readiness banner, and Official Omi App Developer Webhooks (`POST /v1/webhooks/omi/{transcript,memory}`).
+- **`v0.5` (Next)**: Mobile team-space switcher, multi-language real-time translation overlay, and automated release packaging.
 
 ---
 

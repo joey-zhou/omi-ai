@@ -15,7 +15,10 @@ import io.github.joeyzhou.omi.memory.SyncJobRecord;
 import io.github.joeyzhou.omi.memory.SyncJobStatus;
 import io.github.joeyzhou.omi.memory.SyncJobStore;
 import io.github.joeyzhou.omi.memory.SyncLeaseStore;
+import io.github.joeyzhou.omi.obsidian.ObsidianSyncService;
 import io.github.joeyzhou.omi.security.AuthUser;
+import io.github.joeyzhou.omi.security.JwtTokenService;
+import io.github.joeyzhou.omi.security.UserRepository;
 import io.github.joeyzhou.omi.space.TeamSpaceService;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -30,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -39,6 +43,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -359,6 +364,119 @@ class OmiListenSessionTest {
         handler.handleTextMessage(failing.session, new TextMessage("{\"type\":\"CloseStream\"}"));
         assertThat(failing.sentPayloads).noneMatch(msg -> msg.contains("\"Done\""));
         assertThat(failing.closedStatus.get()).isEqualTo(CloseStatus.SERVER_ERROR);
+    }
+
+    @Test
+    void developerWebhooksAuthenticateAndDeduplicateTranscriptAndMemoryEvents() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        OmiProperties props = new OmiProperties();
+        props.getJwt().setSecret("unit-test-secret-key-with-more-than-32-bytes!");
+        props.getWebhook().setSecret("wh-shared-secret");
+
+        JwtTokenService jwt = new JwtTokenService(props, mapper);
+        AuthUser joey = new AuthUser(7L, "joey", "Joey");
+        String validToken = jwt.issueToken(joey);
+
+        UserRepository userRepo = mock(UserRepository.class);
+        when(userRepo.findByUsername("joey"))
+                .thenReturn(Optional.of(new UserRepository.UserRecord(7L, "joey", "hash", "Joey")));
+
+        MemoryRepository memoryRepo = mock(MemoryRepository.class);
+        List<MemoryModels.TranscriptSegment> storedTx = new ArrayList<>();
+        when(memoryRepo.createConversation(eq(7L), any(), anyString(), eq("omi_webhook_tx"), anyString(), eq("ACTIVE"), any()))
+                .thenReturn(801L);
+        when(memoryRepo.findConversationDetail(7L, 801L)).thenAnswer(inv -> Optional.of(new MemoryModels.ConversationDetail(
+                new MemoryModels.ConversationSummary(801L, 7L, null, "sess-1", "omi_webhook_tx", "en", "", "", "ACTIVE",
+                        null, 0L, Instant.now(), Instant.now()),
+                List.copyOf(storedTx),
+                List.of())));
+        when(memoryRepo.insertSegments(eq(801L), eq(7L), any())).thenAnswer(inv -> {
+            List<MemoryModels.DraftSegment> drafts = inv.getArgument(2);
+            List<MemoryModels.TranscriptSegment> inserted = new ArrayList<>();
+            for (MemoryModels.DraftSegment d : drafts) {
+                MemoryModels.TranscriptSegment seg = new MemoryModels.TranscriptSegment(
+                        storedTx.size() + 1L, 801L, d.seqNo(), null, d.speakerLabel(), d.isUser(),
+                        d.text(), d.startMs(), d.endMs(), null);
+                storedTx.add(seg);
+                inserted.add(seg);
+            }
+            return inserted;
+        });
+
+        ConversationLifecycleService lifecycle = mock(ConversationLifecycleService.class);
+        when(lifecycle.finalizeExternalMemory(
+                eq(7L), eq("mem-abc"), eq("omi_webhook_mem"), anyString(), anyString(), anyString(),
+                any(), any(), any(), any()))
+                .thenReturn(new ConversationLifecycleService.ExternalMemoryResult(901L, 1, 2, 2));
+
+        ObsidianSyncService obsidian = mock(ObsidianSyncService.class);
+        when(obsidian.syncConversationToVault(7L, 901L)).thenReturn(Optional.of("u7/omi-901-Roadmap.md"));
+
+        OmiWebhookService service = new OmiWebhookService(
+                jwt, userRepo, memoryRepo, lifecycle, obsidian, new StubSyncJobStore(), new StubLeaseStore(), props);
+
+        // Auth checks: Bearer JWT, uid + matching secret, and fail-closed on missing/wrong credentials.
+        assertThat(service.authenticate("Bearer " + validToken, null, null, null, null, null).userId()).isEqualTo(7L);
+        assertThat(service.authenticate(null, null, null, "wh-shared-secret", null, "joey").userId()).isEqualTo(7L);
+        assertThatThrownBy(() -> service.authenticate(null, null, null, "wrong", null, "joey"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.authenticate(null, null, null, null, null, "joey"))
+                .isInstanceOf(ResponseStatusException.class);
+
+        // Transcript webhook: bare array ingest + overlapping retry deduplication.
+        JsonNode batch1 = mapper.readTree("[{\"text\":\"Hello team\",\"speaker\":\"SPEAKER_00\",\"start\":1.0,\"end\":2.5}]");
+        OmiWebhookService.TranscriptWebhookResponse tx1 = service.ingestTranscript(joey, "sess-1", batch1);
+        assertThat(tx1.conversationId()).isEqualTo(801L);
+        assertThat(tx1.insertedSegments()).isEqualTo(1);
+        assertThat(tx1.skippedDuplicates()).isEqualTo(0);
+
+        JsonNode batch2 = mapper.readTree("""
+                [
+                  {"text":"Hello team","speaker":"SPEAKER_00","start":1.0,"end":2.5},
+                  {"text":"Ship v0.4.0","speaker":"SPEAKER_01","start":3.0,"end":4.5}
+                ]
+                """);
+        OmiWebhookService.TranscriptWebhookResponse tx2 = service.ingestTranscript(joey, "sess-1", batch2);
+        assertThat(tx2.conversationId()).isEqualTo(801L);
+        assertThat(tx2.insertedSegments()).isEqualTo(1);
+        assertThat(tx2.skippedDuplicates()).isEqualTo(1);
+
+        // Memory webhook: ignored discarded payload, first ingest syncs Qdrant+Obsidian, duplicate skipped.
+        JsonNode discarded = mapper.readTree("{\"id\":\"mem-disc\",\"discarded\":true}");
+        assertThat(service.ingestMemory(joey, null, discarded).status()).isEqualTo("ignored");
+
+        JsonNode memoryPayload = mapper.readTree("""
+                {
+                  "id": "mem-abc",
+                  "started_at": "2026-12-24T01:00:00Z",
+                  "finished_at": "2026-12-24T01:05:00Z",
+                  "structured": {
+                    "title": "Roadmap Sync",
+                    "overview": "Ship real CPU ASR and webhooks.",
+                    "action_items": [
+                      "Enable local-asr profile",
+                      {"description": "Verify Obsidian vault sync", "completed": false}
+                    ]
+                  },
+                  "transcript_segments": [
+                    {"text": "Let us ship v0.4.0.", "speaker": "SPEAKER_00", "is_user": true, "start": 0.0, "end": 2.0}
+                  ]
+                }
+                """);
+        OmiWebhookService.MemoryWebhookResponse m1 = service.ingestMemory(joey, null, memoryPayload);
+        assertThat(m1.duplicate()).isFalse();
+        assertThat(m1.conversationId()).isEqualTo(901L);
+        assertThat(m1.qdrantIndexedCount()).isEqualTo(2);
+        assertThat(m1.obsidianSynced()).isTrue();
+        assertThat(m1.obsidianFile()).isEqualTo("u7/omi-901-Roadmap.md");
+
+        OmiWebhookService.MemoryWebhookResponse m2 = service.ingestMemory(joey, null, memoryPayload);
+        assertThat(m2.duplicate()).isTrue();
+        assertThat(m2.conversationId()).isEqualTo(901L);
+        verify(lifecycle, times(1)).finalizeExternalMemory(
+                eq(7L), eq("mem-abc"), eq("omi_webhook_mem"), anyString(), anyString(), anyString(),
+                any(), any(), any(), any());
+        verify(obsidian, times(1)).syncConversationToVault(7L, 901L);
     }
 
     private static final class StubWsSession {

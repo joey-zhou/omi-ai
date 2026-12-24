@@ -17,6 +17,8 @@ public class OmiProperties {
     private final Llm llm = new Llm();
     private final Embedding embedding = new Embedding();
     private final Sync sync = new Sync();
+    private final Webhook webhook = new Webhook();
+    private final Obsidian obsidian = new Obsidian();
 
     public Jwt getJwt() {
         return jwt;
@@ -52,6 +54,14 @@ public class OmiProperties {
 
     public Sync getSync() {
         return sync;
+    }
+
+    public Webhook getWebhook() {
+        return webhook;
+    }
+
+    public Obsidian getObsidian() {
+        return obsidian;
     }
 
     public static class Jwt {
@@ -178,7 +188,7 @@ public class OmiProperties {
         private int inferenceThreads = 2;
         private int inferenceQueueCapacity = 64;
         private String sileroVadModelPath = "./models/silero_vad.onnx";
-        private String speakerModelPath = "./models/eres2netv2_clean.onnx";
+        private String speakerModelPath = "./models/nemo_en_titanet_small.onnx";
         private String endpointModelPath = "./models/endpoint_clean.onnx";
         private String separatorModelPath = "./models/separator_clean.onnx";
         private String modelsManifestPath = "./models/manifest.json";
@@ -326,7 +336,7 @@ public class OmiProperties {
         private String baseUrl = "https://api.openai.com/v1";
         private String apiKey = "";
         private String model = "whisper-1";
-        private String sherpaModelDir = "./models/sherpa-paraformer";
+        private String sherpaModelDir = "./models/sherpa-asr";
 
         public String getProvider() {
             return provider;
@@ -465,6 +475,30 @@ public class OmiProperties {
 
         public void setRecoveryIntervalMs(long recoveryIntervalMs) {
             this.recoveryIntervalMs = recoveryIntervalMs;
+        }
+    }
+
+    public static class Webhook {
+        private String secret = "";
+
+        public String getSecret() {
+            return secret;
+        }
+
+        public void setSecret(String secret) {
+            this.secret = secret;
+        }
+    }
+
+    public static class Obsidian {
+        private String vaultDir = "./data/obsidian";
+
+        public String getVaultDir() {
+            return vaultDir;
+        }
+
+        public void setVaultDir(String vaultDir) {
+            this.vaultDir = vaultDir;
         }
     }
 }

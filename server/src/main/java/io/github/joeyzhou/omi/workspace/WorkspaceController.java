@@ -110,6 +110,11 @@ public class WorkspaceController {
         if (spaceId != null) {
             teamSpaceService.requireEdit(user.userId(), spaceId);
         }
+        if (!asrRouter.inspectStatus().ready()) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "未挂载本地 ASR 权重且未配置服务 Key，请先拉取洁净模型或前往「设置 / MCP」配置 ASR");
+        }
         byte[] pcm16k;
         try {
             pcm16k = AudioFileDecoder.decodeToPcm16kMono(file.getOriginalFilename(), file.getBytes());
@@ -144,8 +149,7 @@ public class WorkspaceController {
                     seq++, sp.speakerId(), sp.speakerLabel(), false, text.trim(), utt.startMs(), utt.endMs(), embJson, null));
         }
         if (drafts.isEmpty()) {
-            drafts.add(new MemoryModels.DraftSegment(
-                    0, null, "Speaker A", false, "(Uploaded audio recording)", 0L, Math.max(1_000L, durationMs)));
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "未检测到可识别语音，请确认音频包含清晰人声");
         }
 
         long convId = lifecycleService.finalizeConversation(

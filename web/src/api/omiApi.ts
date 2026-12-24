@@ -95,6 +95,9 @@ export interface RuntimeSettingsView {
   asrModel: string;
   asrApiKeyMasked: string;
   asrConfigured: boolean;
+  asrReady: boolean;
+  asrMode: string;
+  asrStatusMessage: string;
 }
 
 export interface RuntimeSettingsUpdate {

@@ -1,5 +1,6 @@
 package io.github.joeyzhou.omi.obsidian;
 
+import io.github.joeyzhou.omi.config.OmiProperties;
 import io.github.joeyzhou.omi.memory.MemoryModels;
 import io.github.joeyzhou.omi.memory.MemoryRepository;
 import io.github.joeyzhou.omi.memory.OmiAiGateway;
@@ -8,11 +9,16 @@ import io.github.joeyzhou.omi.space.TeamSpaceService;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.slf4j.Logger;
@@ -33,16 +39,52 @@ public class ObsidianSyncService {
     private final TeamSpaceService teamSpaceService;
     private final OmiAiGateway aiGateway;
     private final QdrantVectorClient qdrantClient;
+    private final OmiProperties properties;
 
     public ObsidianSyncService(
             MemoryRepository memoryRepository,
             TeamSpaceService teamSpaceService,
             OmiAiGateway aiGateway,
-            QdrantVectorClient qdrantClient) {
+            QdrantVectorClient qdrantClient,
+            OmiProperties properties) {
         this.memoryRepository = memoryRepository;
         this.teamSpaceService = teamSpaceService;
         this.aiGateway = aiGateway;
         this.qdrantClient = qdrantClient;
+        this.properties = properties;
+    }
+
+    /**
+     * Atomically writes a conversation's Markdown note into {@code <vaultDir>/u<userId>/} when vault sync is configured.
+     */
+    public Optional<String> syncConversationToVault(long userId, long conversationId) {
+        String vaultDir = properties.getObsidian().getVaultDir();
+        if (vaultDir == null || vaultDir.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<MemoryModels.ConversationDetail> detailOpt = memoryRepository.findConversationDetail(userId, conversationId);
+        if (detailOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        MemoryModels.ConversationDetail detail = detailOpt.get();
+        String fileName = ObsidianMarkdownCodec.safeFilename(conversationId, detail.conversation().title());
+        String markdown = ObsidianMarkdownCodec.toMarkdown(detail);
+        try {
+            Path userDir = Path.of(vaultDir).resolve("u" + userId).normalize();
+            Files.createDirectories(userDir);
+            Path target = userDir.resolve(fileName).normalize();
+            Path tmp = Files.createTempFile(userDir, ".omi-sync-", ".tmp");
+            Files.writeString(tmp, markdown, StandardCharsets.UTF_8);
+            try {
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return Optional.of("u" + userId + "/" + fileName);
+        } catch (IOException ex) {
+            log.warn("Failed to sync conversation {} into Obsidian vault {}", conversationId, vaultDir, ex);
+            return Optional.empty();
+        }
     }
 
     public ExportedMarkdown exportSingle(long userId, long conversationId) {

@@ -26,7 +26,7 @@
 ---
 
 > **社区独立版声明**：`omi-ai` 是面向 [BasedHardware/omi](https://github.com/BasedHardware/omi) 开源穿戴硬件与协议打造的**独立社区自托管版（Community / Independent Self-Hosted Edition）**，非官方隶属项目。  
-> **`v0.3.1` 现已发布**：新增**官方 Omi App（iOS / Android）Custom Live STT 与离线录音同步直连**（`WS /v1/custom-stt`，原生支持 `Results` 封包、`recording_id` 幂等去重、`recorded_at` 原时间戳保留与 `Done` 落库确认），配合 15 秒 GHCR 预编译镜像、**浏览器实时麦克风直录与音频文件上传**、标准 **MCP Server（`/mcp`）**、Web 端 LLM/ASR 不重启热配置、AI 日报/周报、360° DOA 会议室模式、团队空间 RBAC、Obsidian 双向同步及零 Firebase Android APK（[GitHub Releases](https://github.com/joey-zhou/omi-ai/releases)）。
+> **`v0.4.0` 现已发布**：彻底根治假占位转写字符串，接入真实纯 CPU **Sherpa-ONNX ASR**（`net.dreamlu:mica-sherpa-onnx`，支持 Whisper-Tiny int8 / 流式 Zipformer 中英双语），提供零显存纯 CPU **`docker compose --profile local-asr`** OpenAI 兼容本地侧车（`ghcr.io/speaches-ai/speaches:latest-cpu`），在 `docs/models.manifest.example.json` 填实 `Silero VAD v5`、`NeMo TitaNet-Small` 与 `Whisper-Tiny int8` 可下载洁净权重，未配置权重/Key 时 Web 界面显式提示绝不造假，并新增**官方 Omi App Developer Webhook 接收端**（`POST /v1/webhooks/omi/transcript` 与 `POST /v1/webhooks/omi/memory`，支持 `Authorization`/`uid` 鉴权、幂等去重与 MySQL + Qdrant + Obsidian 自动同步）。
 
 ## 为什么需要 `omi-ai`？
 
@@ -44,9 +44,9 @@
 |---|---|---|
 | **鉴权与主数据库** | Firebase Auth + Firestore | **MySQL 8.4 + 自建 HS256 JWT**（零 Google Cloud 依赖） |
 | **向量记忆检索** | Pinecone（仅云托管） | **Qdrant**（100% 本地 Docker 容器） |
-| **语音识别与声纹** | Deepgram / Speechmatics 云服务 | **纯 CPU 本地 Sherpa-ONNX / 云 ASR SPI + 本地声纹标人（`Whiten + AS-Norm`）** |
+| **语音识别与声纹** | Deepgram / Speechmatics 云服务 | **纯 CPU Sherpa-ONNX（Whisper-Tiny int8 / Zipformer 中英）或零显存 `--profile local-asr` 侧车（`speaches:latest-cpu`）+ 本地声纹（`NeMo TitaNet-Small` / `Whiten + AS-Norm`）** |
 | **大模型生态** | 偏重 OpenAI | **原生支持 OpenAI 兼容接口、DeepSeek、通义百炼、火山方舟、Ollama / vLLM** |
-| **移动端接入** | 绑定 Firebase 且硬编码 `api.omi.me` | **支持官方 Omi iOS / Android App Custom STT 直连（`/v1/custom-stt` + 离线同步 `Done` 确认）+ 零 Firebase Flutter BLE 伴生端（Release APK）** |
+| **移动端接入** | 绑定 Firebase 且硬编码 `api.omi.me` | **官方 Omi App Custom STT 直连（`/v1/custom-stt`）+ Developer Webhook（`/v1/webhooks/omi/{transcript,memory}`）+ 零 Firebase Flutter BLE 伴生端** |
 | **Web 记忆工作台** | 极简界面 | **Vue 3.5 三栏工作台：时间轴/搜索 + WaveSurfer 点击跳原声 + 说话人改名回写 + 待办 + 纯 Apache-2.0 PDFBox/PDF.js 预览** |
 | **Omi Glass 视觉帧** | 绑定云端图像流程 | **BLE `19b10005` / `19b10006` JPEG 分片重组 + `POST /v1/vision/frames` 落盘与 Qdrant 索引** |
 | **会议室与团队协作** | 偏个人单机使用 | **`ReSpeaker XVF3800` 360° DOA 声纹融合、团队空间 RBAC、企微/飞书/钉钉/Slack 卡片、Obsidian 双向同步** |
@@ -98,12 +98,25 @@ cp .env.example .env
 docker compose up -d
 ```
 
+**方式 C — 同时拉起零显存纯 CPU 本地 ASR 侧车（OpenAI 兼容，免 Key）：**
+
+```bash
+OMI_ASR_PROVIDER=local-sidecar docker compose --profile local-asr up -d
+```
+
+也可一键拉取洁净许可 ONNX 模型（`Silero VAD v5`、`NeMo TitaNet-Small`、`Sherpa-ONNX Whisper-Tiny int8`）至 `./models/` 进行进程内纯 CPU 推理：
+
+```bash
+python scripts/download_clean_models.py --hf-endpoint https://hf-mirror.com
+```
+
 启动完成后访问：
 - **Web 三栏记忆工作台**：`http://localhost:3000`（默认本地账号：`admin` / `omi123456`）
   - 顶栏点击 **「开始录音」** 即可用电脑麦克风直连 `/v4/listen` 实时跳字幕，或点 **「导入音频」** 上传 `.wav` 录音自动完成声纹标人与摘要——**无需硬件即可 10 秒体验**。
   - 点击 **「设置 / MCP」** 可直接热切换 DeepSeek / 通义百炼 / 火山方舟 / OpenAI / Ollama 配置（无需重启容器），并一键复制 MCP 客户端接入配置。
 - **标准 MCP 接入端点**：`http://localhost:3000/mcp`（JSON-RPC 2.0 Streamable HTTP）
 - **官方 Omi App Custom STT 端点**：`ws://localhost:3000/v1/custom-stt`（支持官方 iOS / Android App 实时转写与离线录音同步）
+- **官方 Omi App Developer Webhook 接收端**：`http://localhost:3000/v1/webhooks/omi/transcript` 与 `http://localhost:3000/v1/webhooks/omi/memory`（Web「设置 / MCP」一键复制）
 - **后端 REST 与实时音频流**：`http://localhost:8080`（`ws://localhost:8080/v4/listen`）
 - **Qdrant 向量控制台**：`http://localhost:6333/dashboard`
 
@@ -148,6 +161,7 @@ python scripts/package_offline_bundle.py --version v0.2.0
 - **WebSocket 地址**：`ws://<你的服务器>:3000/v1/custom-stt?language=zh`（公网建议配 `wss://`）
 - **鉴权 Header**：`Authorization: Bearer <本地 JWT>`（同时兼容 `Authorization: Token <JWT>` 与 `X-API-Key`）
 - **协议特性**：严格按官方规范推送 `{"type":"Results","segments":[...]}`，支持 `{"type":"CloseStream"}` 优雅收尾，并原生兼容上游离线录音同步协议（`source=offline`、`recording_id` 首连秒级查重 `duplicate: true`、`recorded_at` 原录制时间轴保留，以及落库成功后才回发 `{"type":"Done"}` 防止丢音）。
+- **Developer Webhook 接收端**：在「设置 / MCP」一键复制转写/记忆 Webhook URL 粘贴至官方 Omi App Developer Webhook 即可。支持 `Authorization: Bearer <JWT>`、`?token=<JWT>` 或 `OMI_WEBHOOK_SECRET` 配合 `?uid=用户名&secret=密钥`；实时分段按 `session_id` 幂等追加去重，完整记忆按 `id` 去重并同步写入 **MySQL + Qdrant + Obsidian 本地 Vault（`./data/obsidian`）**。
 
 ### Android 伴生端 3 步连接指南
 
@@ -198,7 +212,10 @@ flowchart LR
 
 ---
 
-## 已交付特性（`v0.3.0`）
+## 已交付特性（`v0.4.0`）
+
+- [x] **真实纯 CPU Sherpa-ONNX ASR 与零显存侧车**：彻底移除占位假文本，接入真实 `com.k2fsa.sherpa.onnx` 纯 CPU 推理（Whisper-Tiny int8 MIT / 流式 Zipformer 中英 Apache-2.0），新增 `docker compose --profile local-asr` OpenAI 兼容 CPU 侧车（`speaches:latest-cpu`），填实 [docs/models.manifest.example.json](docs/models.manifest.example.json) 洁净模型直链，未挂载权重/Key 时 Web 端显式提示一键拉取或配置 Key。
+- [x] **官方 Omi App Developer Webhook 接收端**：新增 `POST /v1/webhooks/omi/transcript`（实时分段幂等入库）与 `POST /v1/webhooks/omi/memory`（完整记忆入 MySQL + Qdrant + Obsidian Vault 自动落盘），支持 JWT / `OMI_WEBHOOK_SECRET + uid` 鉴权，并在 Web「设置 / MCP」提供一键复制 Webhook URL。
 
 - [x] **零云依赖核心栈 + GHCR 极速拉起**：MySQL 8.4 + Flyway 迁移 + Redis 7.4 + Qdrant + 本地 HS256 JWT + GHCR 自动构建预编译镜像。
 - [x] **浏览器实时麦克风直录与音频文件上传**：支持网页端麦克风直连 `/v4/listen` 实时字幕流，以及 `.wav`/`.pcm`/`.mp3`/`.m4a` 录音上传（纯 Java 多采样率重采样 + 自动声纹标人 + 波形联动）。
@@ -254,8 +271,9 @@ omi-ai/
 
 - **`v0.1.0`（已发布）**：零云依赖后端、`/v4/listen` 多编码流式转写、幂等离线同步、本地 CPU 声纹聚类与历史回写、Vue 3.5 三栏波形与 PDF 工作台、Omi Glass 视觉帧及零 Firebase Android Release APK。
 - **`v0.2.0`（已发布）**：洁净许可 ONNX 模型注册表与 HuggingFace 互链指南（[docs/MODELS.md](docs/MODELS.md)）、`ReSpeaker XVF3800` 360° DOA 空间会议室模式、企微/飞书/钉钉/Slack 待办卡片、团队共享知识空间 RBAC、Obsidian 双向同步与内网离线一键打包。
-- **`v0.3.0`（已发布）**：浏览器麦克风直录（`/v4/listen`）与音频文件上传转写、标准 Streamable HTTP MCP Server（`POST /mcp` · 5 个记忆工具）、Web 端 LLM/ASR 不重启热配置、AI 每日/每周记忆复盘周报与 GHCR 预编译镜像自动发布。
-- **`v0.4`（规划中）**：开箱即用纯 CPU Sherpa-ONNX 中英双语离线 ASR 自动拉取包、移动端团队空间切换与实时双语字幕翻译。
+- **`v0.3.0` / `v0.3.1`（已发布）**：浏览器麦克风直录（`/v4/listen`）与音频文件上传转写、标准 Streamable HTTP MCP Server（`POST /mcp` · 5 个记忆工具）、Web 端 LLM/ASR 不重启热配置、AI 每日/每周记忆复盘周报、GHCR 预编译镜像发布与官方 Omi App Custom STT 直连（`WS /v1/custom-stt`）。
+- **`v0.4.0`（已发布）**：真实纯 CPU Sherpa-ONNX ASR（零假占位文本）、零显存 `docker compose --profile local-asr` CPU 侧车、洁净模型清单真实可下载直链（`Silero VAD v5`、`NeMo TitaNet-Small`、`Whisper-Tiny int8`）、Web 端未就绪显式提示与官方 Omi App Developer Webhook 接收端。
+- **`v0.5`（规划中）**：移动端团队空间切换、实时双语字幕翻译与自动化发版打包。
 
 ---
 
