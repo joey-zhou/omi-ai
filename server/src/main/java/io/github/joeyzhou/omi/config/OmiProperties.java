@@ -19,6 +19,7 @@ public class OmiProperties {
     private final Sync sync = new Sync();
     private final Webhook webhook = new Webhook();
     private final Obsidian obsidian = new Obsidian();
+    private final MemorySinkProps memorySink = new MemorySinkProps();
 
     public Jwt getJwt() {
         return jwt;
@@ -62,6 +63,10 @@ public class OmiProperties {
 
     public Obsidian getObsidian() {
         return obsidian;
+    }
+
+    public MemorySinkProps getMemorySink() {
+        return memorySink;
     }
 
     public static class Jwt {
@@ -499,6 +504,45 @@ public class OmiProperties {
 
         public void setVaultDir(String vaultDir) {
             this.vaultDir = vaultDir;
+        }
+    }
+
+    public static class MemorySinkProps {
+        private boolean allowPrivateUrls = false;
+        private int maxRetries = 3;
+        private int connectTimeoutMs = 5_000;
+        private int requestTimeoutMs = 10_000;
+
+        public boolean isAllowPrivateUrls() {
+            return allowPrivateUrls;
+        }
+
+        public void setAllowPrivateUrls(boolean allowPrivateUrls) {
+            this.allowPrivateUrls = allowPrivateUrls;
+        }
+
+        public int getMaxRetries() {
+            return maxRetries;
+        }
+
+        public void setMaxRetries(int maxRetries) {
+            this.maxRetries = maxRetries;
+        }
+
+        public int getConnectTimeoutMs() {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs) {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getRequestTimeoutMs() {
+            return requestTimeoutMs;
+        }
+
+        public void setRequestTimeoutMs(int requestTimeoutMs) {
+            this.requestTimeoutMs = requestTimeoutMs;
         }
     }
 }

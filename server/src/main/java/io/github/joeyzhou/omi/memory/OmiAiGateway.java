@@ -1,12 +1,23 @@
 package io.github.joeyzhou.omi.memory;
 
 import io.github.joeyzhou.omi.config.OmiProperties;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -38,6 +49,9 @@ public class OmiAiGateway {
     private final LocalTextEmbedder localEmbedder;
     private final ObjectMapper objectMapper;
     private final RestClient restClient;
+    private final HttpClient streamingHttpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
 
     public OmiAiGateway(
             OmiProperties properties,
@@ -87,6 +101,131 @@ public class OmiAiGateway {
             }
         }
         return localExtract(transcript);
+    }
+
+    /**
+     * Streams structured summary fragments ({@code summary_title}, {@code summary_delta}, {@code action_item})
+     * immediately as tokens arrive, falling back seamlessly to chunked local extraction when no LLM key is set.
+     */
+    public MemoryModels.ExtractionResult streamConversationInsights(
+            long conversationId,
+            String transcript,
+            String language,
+            Consumer<SummaryStreamEvent> eventConsumer) {
+        Consumer<SummaryStreamEvent> sink = eventConsumer == null ? ignored -> {} : eventConsumer;
+        if (transcript == null || transcript.isBlank()) {
+            MemoryModels.ExtractionResult empty = new MemoryModels.ExtractionResult("Untitled Recording", "", List.of());
+            sink.accept(SummaryStreamEvent.title(conversationId, empty.title()));
+            return empty;
+        }
+        if (isRemoteLlmConfigured()) {
+            MemoryModels.ExtractionResult streamed = invokeStreamingSummary(conversationId, transcript, sink);
+            if (streamed != null && (!streamed.summary().isBlank() || !streamed.title().isBlank())) {
+                return streamed;
+            }
+        }
+        MemoryModels.ExtractionResult local = localExtract(transcript);
+        sink.accept(SummaryStreamEvent.title(conversationId, local.title()));
+        for (String chunk : splitSummaryChunks(local.summary())) {
+            sink.accept(SummaryStreamEvent.delta(conversationId, chunk));
+        }
+        for (String item : local.actionItems()) {
+            sink.accept(SummaryStreamEvent.actionItem(conversationId, item));
+        }
+        return local;
+    }
+
+    private MemoryModels.ExtractionResult invokeStreamingSummary(
+            long conversationId,
+            String transcript,
+            Consumer<SummaryStreamEvent> sink) {
+        OmiProperties.Llm llm = properties.getLlm();
+        String baseUrl = llm.getBaseUrl();
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return null;
+        }
+        String systemPrompt = """
+                You summarize personal wearable audio conversations immediately after recording ends.
+                Output strictly in this plain line format (no JSON, no markdown fences), in the same language as the transcript:
+                TITLE: concise title (<= 60 chars)
+                SUMMARY: concise paragraph summarizing key points and decisions
+                ACTION: single concrete follow-up item (repeat ACTION: line per item, omit if none)
+                """;
+        StructuredSummaryStreamParser parser = new StructuredSummaryStreamParser(
+                title -> sink.accept(SummaryStreamEvent.title(conversationId, title)),
+                delta -> sink.accept(SummaryStreamEvent.delta(conversationId, delta)),
+                item -> sink.accept(SummaryStreamEvent.actionItem(conversationId, item)));
+        try {
+            String endpoint = baseUrl.replaceAll("/+$", "") + "/chat/completions";
+            Map<String, Object> body = Map.of(
+                    "model", llm.getModel() == null || llm.getModel().isBlank() ? "gpt-4o-mini" : llm.getModel(),
+                    "stream", true,
+                    "messages", List.of(
+                            Map.of("role", "system", "content", systemPrompt),
+                            Map.of("role", "user", "content", transcript)));
+            String json = objectMapper.writeValueAsString(body);
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(endpoint))
+                    .timeout(Duration.ofSeconds(30))
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
+                    .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+            String apiKey = llm.getApiKey();
+            if (apiKey != null && !apiKey.isBlank() && !"disabled".equalsIgnoreCase(apiKey)) {
+                reqBuilder.header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
+            }
+            HttpResponse<InputStream> resp =
+                    streamingHttpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                log.warn("Streaming summary LLM call returned HTTP {}; falling back to local extract", resp.statusCode());
+                return null;
+            }
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.startsWith("data:")) {
+                        continue;
+                    }
+                    String data = line.substring(5).trim();
+                    if (data.isEmpty() || "[DONE]".equals(data)) {
+                        continue;
+                    }
+                    JsonNode chunk = objectMapper.readTree(data);
+                    String content = chunk.path("choices").path(0).path("delta").path("content").asText("");
+                    if (!content.isEmpty()) {
+                        parser.acceptChunk(content);
+                    }
+                }
+            }
+            return parser.complete();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (IOException | RuntimeException ex) {
+            log.warn("Streaming summary call failed ({}); falling back to local extract", ex.getMessage());
+            return null;
+        }
+    }
+
+    private boolean isRemoteLlmConfigured() {
+        String provider = properties.getLlm().getProvider();
+        String apiKey = properties.getLlm().getApiKey();
+        return "ollama".equalsIgnoreCase(provider)
+                || (apiKey != null && !apiKey.isBlank() && !"disabled".equalsIgnoreCase(apiKey));
+    }
+
+    static List<String> splitSummaryChunks(String summary) {
+        if (summary == null || summary.isBlank()) {
+            return List.of();
+        }
+        List<String> chunks = new ArrayList<>();
+        int idx = 0;
+        while (idx < summary.length()) {
+            int end = Math.min(summary.length(), idx + 48);
+            chunks.add(summary.substring(idx, end));
+            idx = end;
+        }
+        return chunks;
     }
 
     public MemoryModels.ChatAskResult answerWithMemories(String question, List<MemoryModels.MemoryMatch> matches) {

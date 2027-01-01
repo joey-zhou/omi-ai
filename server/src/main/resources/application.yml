@@ -90,6 +90,11 @@ omi:
     secret: ${OMI_WEBHOOK_SECRET:}
   obsidian:
     vault-dir: ${OMI_OBSIDIAN_VAULT_DIR:./data/obsidian}
+  memory-sink:
+    allow-private-urls: ${OMI_MEMORY_SINK_ALLOW_PRIVATE_URLS:false}
+    max-retries: ${OMI_MEMORY_SINK_MAX_RETRIES:3}
+    connect-timeout-ms: ${OMI_MEMORY_SINK_CONNECT_TIMEOUT_MS:5000}
+    request-timeout-ms: ${OMI_MEMORY_SINK_REQUEST_TIMEOUT_MS:10000}
   llm:
     provider: ${OMI_LLM_PROVIDER:openai-compatible}
     base-url: ${OMI_LLM_BASE_URL:https://api.openai.com/v1}

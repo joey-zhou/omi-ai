@@ -205,6 +205,111 @@ export interface VisionFrame {
   imageUrl: string;
 }
 
+export interface DeviceProfile {
+  deviceUid: string;
+  name: string;
+  customName: string | null;
+  displayName: string;
+  hardwareType: string;
+  codecId: number;
+  defaultLanguage: string;
+  tags: string[];
+  batteryLevel: number | null;
+  lastSeenAt: string | null;
+  configured: boolean;
+}
+
+export interface DeviceUpdateRequest {
+  customName: string | null;
+  defaultLanguage: string;
+  tags: string[];
+  hardwareType?: string;
+  codecId?: number;
+}
+
+export interface SelfHostedProfile {
+  schemaVersion: string;
+  serverVersion: string;
+  generatedAt: string;
+  user: AuthUser;
+  endpoints: {
+    apiBaseUrl: string;
+    listenWsUrl: string;
+    customSttWsUrl: string;
+    transcriptWebhookUrl: string;
+    memoryWebhookUrl: string;
+    offlineSyncUrl: string;
+    mcpUrl: string;
+    obsidianExportUrl: string;
+    summaryStreamUrlTemplate: string;
+  };
+  auth: {
+    type: string;
+    headerExample: string;
+    customSttHeaderExample: string;
+    webhookSecretConfigured: boolean;
+    webhookAuthHint: string;
+  };
+  runtime: {
+    llmProvider: string;
+    llmModel: string;
+    asrProvider: string;
+    asrReady: boolean;
+    asrMode: string;
+  };
+  devices: DeviceProfile[];
+  wizardSteps: string[];
+  copySnippets: Record<string, string>;
+}
+
+export interface MemorySinkItem {
+  id: number;
+  spaceId: number | null;
+  name: string;
+  sinkType: 'webhook' | 'obsidian_vault';
+  endpointUrl: string | null;
+  hasSecret: boolean;
+  matchDeviceUid: string | null;
+  matchTag: string | null;
+  minSegments: number;
+  includeTranscript: boolean;
+  maxRetries: number;
+  enabled: boolean;
+  lastStatus: string | null;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+}
+
+export interface MemorySinkCreateRequest {
+  spaceId: number | null;
+  name: string;
+  sinkType: 'webhook' | 'obsidian_vault';
+  endpointUrl?: string;
+  secret?: string;
+  matchDeviceUid?: string;
+  matchTag?: string;
+  minSegments?: number;
+  includeTranscript?: boolean;
+  maxRetries?: number;
+}
+
+export interface MemorySinkTestResult {
+  delivered: boolean;
+  attempts: number;
+  httpStatus: number;
+  status: string;
+  message: string;
+}
+
+export interface SummaryStreamEvent {
+  type: string;
+  conversation_id?: number;
+  title?: string;
+  delta?: string;
+  action_item?: string;
+  timestamp_ms?: number;
+}
+
 const TOKEN_KEY = 'omi_web_jwt';
 const USER_KEY = 'omi_web_user';
 
@@ -270,7 +375,7 @@ export async function register(
 export async function fetchWorkspaceConversations(
   token: string,
   filters: { spaceId?: number | null; date?: string; deviceId?: string; q?: string } = {}
-): Promise<{ conversations: ConversationSummary[]; devices: string[] }> {
+): Promise<{ conversations: ConversationSummary[]; devices: string[]; deviceProfiles?: DeviceProfile[] }> {
   const params = new URLSearchParams({ limit: '50', offset: '0' });
   if (filters.spaceId != null) params.set('space_id', String(filters.spaceId));
   if (filters.date) params.set('date', filters.date);
@@ -578,6 +683,93 @@ export function buildWsListenUrl(token: string, language: string, spaceId?: numb
   });
   if (spaceId != null) params.set('space_id', String(spaceId));
   return `${proto}//${window.location.host}/v4/listen?${params.toString()}`;
+}
+
+export async function listDevices(token: string): Promise<DeviceProfile[]> {
+  return requestJson('/v1/devices', {}, token);
+}
+
+export async function upsertDevice(
+  token: string,
+  deviceUid: string,
+  payload: DeviceUpdateRequest
+): Promise<DeviceProfile> {
+  return requestJson(
+    `/v1/devices/${encodeURIComponent(deviceUid)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    },
+    token
+  );
+}
+
+export async function deleteDevice(token: string, deviceUid: string): Promise<void> {
+  const resp = await fetch(`/v1/devices/${encodeURIComponent(deviceUid)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!resp.ok) {
+    throw new Error(`移除设备元数据失败 (HTTP ${resp.status})`);
+  }
+}
+
+export async function fetchSelfHostedProfile(
+  token: string,
+  language = 'zh'
+): Promise<SelfHostedProfile> {
+  return requestJson(`/api/self-hosted/profile?language=${encodeURIComponent(language)}`, {}, token);
+}
+
+export async function listMemorySinks(token: string, spaceId?: number | null): Promise<MemorySinkItem[]> {
+  const qs = spaceId != null ? `?space_id=${spaceId}` : '';
+  return requestJson(`/v1/memory-sinks${qs}`, {}, token);
+}
+
+export async function createMemorySink(
+  token: string,
+  payload: MemorySinkCreateRequest
+): Promise<MemorySinkItem> {
+  return requestJson(
+    '/v1/memory-sinks',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    },
+    token
+  );
+}
+
+export async function toggleMemorySink(
+  token: string,
+  id: number,
+  enabled: boolean
+): Promise<MemorySinkItem> {
+  return requestJson(
+    `/v1/memory-sinks/${id}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    },
+    token
+  );
+}
+
+export async function deleteMemorySink(token: string, id: number): Promise<void> {
+  const resp = await fetch(`/v1/memory-sinks/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!resp.ok) {
+    throw new Error(`删除导出规则失败 (HTTP ${resp.status})`);
+  }
+}
+
+export async function testMemorySink(token: string, id: number): Promise<MemorySinkTestResult> {
+  return requestJson(`/v1/memory-sinks/${id}/test`, { method: 'POST' }, token);
 }
 
 export function buildAuthorizedUrl(path: string, token: string): string {

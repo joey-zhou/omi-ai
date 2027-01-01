@@ -7,6 +7,7 @@ import io.github.joeyzhou.omi.audio.VoiceActivityDetector;
 import io.github.joeyzhou.omi.audio.speaker.SpatialSpeakerFusion;
 import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
 import io.github.joeyzhou.omi.memory.MemoryModels;
+import io.github.joeyzhou.omi.memory.SummaryStreamEvent;
 import io.github.joeyzhou.omi.security.AuthUser;
 import java.io.ByteArrayOutputStream;
 import java.time.Instant;
@@ -41,6 +42,7 @@ public class OmiListenSession {
     private final BiFunction<byte[], Integer, SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier;
     private final Function<float[], String> embeddingSerializer;
     private final FinalizeHandler finalizeHandler;
+    private final StreamingFinalizeHandler streamingFinalizeHandler;
     private final Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink;
     private final Consumer<OmiProtocolDtos.ListenEventDto> eventSink;
 
@@ -121,6 +123,59 @@ public class OmiListenSession {
             FinalizeHandler finalizeHandler,
             Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
             Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
+        this(user, spaceId, deviceId, source, codec, channels, language, utteranceSilenceMs, conversationTimeoutMs,
+                fixedStartedAt, disableSilenceAutoFinalize, normalizer, vadDetector, speechEnhancer, transcriber,
+                speakerIdentifier, embeddingSerializer, finalizeHandler, null, segmentSink, eventSink);
+    }
+
+    public OmiListenSession(
+            AuthUser user,
+            Long spaceId,
+            String deviceId,
+            String source,
+            OmiCodec codec,
+            int channels,
+            String language,
+            long utteranceSilenceMs,
+            long conversationTimeoutMs,
+            Instant fixedStartedAt,
+            boolean disableSilenceAutoFinalize,
+            OmiAudioCodecNormalizer normalizer,
+            VoiceActivityDetector vadDetector,
+            UnaryOperator<byte[]> speechEnhancer,
+            BiFunction<byte[], String, String> transcriber,
+            BiFunction<byte[], Integer, SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier,
+            Function<float[], String> embeddingSerializer,
+            StreamingFinalizeHandler streamingFinalizeHandler,
+            Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
+            Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
+        this(user, spaceId, deviceId, source, codec, channels, language, utteranceSilenceMs, conversationTimeoutMs,
+                fixedStartedAt, disableSilenceAutoFinalize, normalizer, vadDetector, speechEnhancer, transcriber,
+                speakerIdentifier, embeddingSerializer, null, streamingFinalizeHandler, segmentSink, eventSink);
+    }
+
+    private OmiListenSession(
+            AuthUser user,
+            Long spaceId,
+            String deviceId,
+            String source,
+            OmiCodec codec,
+            int channels,
+            String language,
+            long utteranceSilenceMs,
+            long conversationTimeoutMs,
+            Instant fixedStartedAt,
+            boolean disableSilenceAutoFinalize,
+            OmiAudioCodecNormalizer normalizer,
+            VoiceActivityDetector vadDetector,
+            UnaryOperator<byte[]> speechEnhancer,
+            BiFunction<byte[], String, String> transcriber,
+            BiFunction<byte[], Integer, SpeakerDiarizationService.SpeakerAssignment> speakerIdentifier,
+            Function<float[], String> embeddingSerializer,
+            FinalizeHandler finalizeHandler,
+            StreamingFinalizeHandler streamingFinalizeHandler,
+            Consumer<List<OmiProtocolDtos.TranscriptSegmentDto>> segmentSink,
+            Consumer<OmiProtocolDtos.ListenEventDto> eventSink) {
         this.user = user;
         this.spaceId = spaceId;
         this.deviceId = deviceId;
@@ -137,6 +192,7 @@ public class OmiListenSession {
         this.speakerIdentifier = speakerIdentifier;
         this.embeddingSerializer = embeddingSerializer;
         this.finalizeHandler = finalizeHandler;
+        this.streamingFinalizeHandler = streamingFinalizeHandler;
         this.segmentSink = segmentSink;
         this.eventSink = eventSink;
     }
@@ -345,6 +401,19 @@ public class OmiListenSession {
     }
 
     private Long executeFinalization(FinalizationSnapshot snapshot) {
+        if (streamingFinalizeHandler != null) {
+            long conversationId = streamingFinalizeHandler.finalizeConversation(snapshot, evt -> {
+                if ("summary_started".equals(evt.type())) {
+                    eventSink.accept(new OmiProtocolDtos.ListenEventDto(
+                            "memory_processing_started", evt.conversationId(), null));
+                } else {
+                    eventSink.accept(new OmiProtocolDtos.ListenEventDto(
+                            evt.type(), evt.conversationId(), null, evt.title(), evt.delta(), evt.actionItem()));
+                }
+            });
+            eventSink.accept(new OmiProtocolDtos.ListenEventDto("memory_created", conversationId, null));
+            return conversationId;
+        }
         eventSink.accept(new OmiProtocolDtos.ListenEventDto("memory_processing_started", null, null));
         long conversationId = finalizeHandler.finalizeConversation(snapshot);
         eventSink.accept(new OmiProtocolDtos.ListenEventDto("memory_created", conversationId, null));
@@ -369,5 +438,10 @@ public class OmiListenSession {
     @FunctionalInterface
     public interface FinalizeHandler {
         long finalizeConversation(FinalizationSnapshot snapshot);
+    }
+
+    @FunctionalInterface
+    public interface StreamingFinalizeHandler {
+        long finalizeConversation(FinalizationSnapshot snapshot, Consumer<SummaryStreamEvent> eventListener);
     }
 }

@@ -53,7 +53,14 @@ public final class OmiProtocolDtos {
     public record ListenEventDto(
             String type,
             @JsonProperty("conversation_id") Long conversationId,
-            String message) {
+            String message,
+            String title,
+            String delta,
+            @JsonProperty("action_item") String actionItem) {
+
+        public ListenEventDto(String type, Long conversationId, String message) {
+            this(type, conversationId, message, null, null, null);
+        }
     }
 
     /**

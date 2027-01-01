@@ -45,10 +45,12 @@ public class ObsidianSyncController {
     }
 
     @GetMapping("/export/obsidian")
-    public ResponseEntity<byte[]> exportVaultZip(@RequestParam(name = "space_id", required = false) Long spaceId)
+    public ResponseEntity<byte[]> exportVaultZip(
+            @RequestParam(name = "space_id", required = false) Long spaceId,
+            @RequestParam(name = "device_id", required = false) String deviceId)
             throws IOException {
         AuthUser user = AuthContext.requireUser();
-        byte[] zipBytes = obsidianSyncService.exportVaultZip(user.userId(), spaceId);
+        byte[] zipBytes = obsidianSyncService.exportVaultZip(user.userId(), spaceId, deviceId);
         String name = spaceId == null ? "omi-obsidian-vault.zip" : "omi-space-" + spaceId + "-vault.zip";
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("application/zip"))

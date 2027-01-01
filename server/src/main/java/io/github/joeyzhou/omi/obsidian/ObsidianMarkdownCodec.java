@@ -27,6 +27,13 @@ public final class ObsidianMarkdownCodec {
     }
 
     public static String toMarkdown(MemoryModels.ConversationDetail detail) {
+        return toMarkdown(detail, null, List.of());
+    }
+
+    public static String toMarkdown(
+            MemoryModels.ConversationDetail detail,
+            String deviceDisplayName,
+            List<String> extraTags) {
         MemoryModels.ConversationSummary conv = detail.conversation();
         Set<String> speakers = new LinkedHashSet<>();
         for (MemoryModels.TranscriptSegment seg : detail.segments()) {
@@ -34,7 +41,18 @@ public final class ObsidianMarkdownCodec {
                 speakers.add(seg.speakerLabel());
             }
         }
+        Set<String> tags = new LinkedHashSet<>();
+        tags.add("omi-ai");
+        tags.add("voice-memory");
+        if (extraTags != null) {
+            for (String tag : extraTags) {
+                if (tag != null && !tag.isBlank()) {
+                    tags.add(tag.trim());
+                }
+            }
+        }
 
+        String rawDevice = conv.deviceId() == null ? conv.source() : conv.deviceId();
         StringBuilder md = new StringBuilder();
         md.append("---\n");
         md.append("omi_conversation_id: ").append(conv.id()).append('\n');
@@ -42,7 +60,10 @@ public final class ObsidianMarkdownCodec {
         if (conv.startedAt() != null) {
             md.append("date: ").append(ISO_DATE.format(conv.startedAt())).append('\n');
         }
-        md.append("device: \"").append(escapeYaml(conv.deviceId() == null ? conv.source() : conv.deviceId())).append("\"\n");
+        md.append("device: \"").append(escapeYaml(rawDevice)).append("\"\n");
+        if (deviceDisplayName != null && !deviceDisplayName.isBlank() && !deviceDisplayName.equals(rawDevice)) {
+            md.append("device_name: \"").append(escapeYaml(deviceDisplayName)).append("\"\n");
+        }
         md.append("language: ").append(conv.language() == null ? "zh" : conv.language()).append('\n');
         if (conv.spaceId() != null) {
             md.append("space_id: ").append(conv.spaceId()).append('\n');
@@ -56,7 +77,15 @@ public final class ObsidianMarkdownCodec {
             md.append('"').append(escapeYaml(sp)).append('"');
         }
         md.append("]\n");
-        md.append("tags: [omi-ai, voice-memory]\n");
+        md.append("tags: [");
+        int tIdx = 0;
+        for (String tag : tags) {
+            if (tIdx++ > 0) {
+                md.append(", ");
+            }
+            md.append('"').append(escapeYaml(tag)).append('"');
+        }
+        md.append("]\n");
         md.append("---\n\n");
 
         md.append("# ").append(conv.title() == null || conv.title().isBlank() ? "Recording #" + conv.id() : conv.title()).append("\n\n");

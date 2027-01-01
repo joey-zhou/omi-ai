@@ -202,40 +202,69 @@ public class OmiListenWebSocketHandler extends AbstractWebSocketHandler {
         SpeakerDiarizationService.DiarizationSession speakerSession =
                 diarizationService.newSession(user.userId());
 
-        OmiListenSession listenSession = new OmiListenSession(
-                user,
-                spaceId,
-                deviceId,
-                source,
-                codec,
-                channels,
-                language,
-                properties.getAudio().getUtteranceSilenceMs(),
-                timeoutSec * 1000L,
-                recordedAt,
-                offlineRecording,
-                codecNormalizer,
-                vadDetector,
-                speechSeparator::enhanceUtterance,
-                asrRouter::transcribe,
-                speakerSession::assignFromAudio,
-                speakerProfileRepository::serializeEmbedding,
-                snapshot -> lifecycleService.finalizeConversation(
-                        snapshot.userId(),
-                        snapshot.spaceId(),
-                        snapshot.deviceId(),
-                        snapshot.source(),
-                        snapshot.language(),
-                        snapshot.startedAt(),
-                        snapshot.durationMs(),
-                        snapshot.pcm16kMono(),
-                        snapshot.segments()),
-                segments -> pushSegments(safeSession, customSttMode, segments),
-                event -> {
-                    if (!customSttMode) {
-                        sendJson(safeSession, event);
-                    }
-                });
+        OmiListenSession listenSession = customSttMode
+                ? new OmiListenSession(
+                        user,
+                        spaceId,
+                        deviceId,
+                        source,
+                        codec,
+                        channels,
+                        language,
+                        properties.getAudio().getUtteranceSilenceMs(),
+                        timeoutSec * 1000L,
+                        recordedAt,
+                        offlineRecording,
+                        codecNormalizer,
+                        vadDetector,
+                        speechSeparator::enhanceUtterance,
+                        asrRouter::transcribe,
+                        speakerSession::assignFromAudio,
+                        speakerProfileRepository::serializeEmbedding,
+                        snapshot -> lifecycleService.finalizeConversation(
+                                snapshot.userId(),
+                                snapshot.spaceId(),
+                                snapshot.deviceId(),
+                                snapshot.source(),
+                                snapshot.language(),
+                                snapshot.startedAt(),
+                                snapshot.durationMs(),
+                                snapshot.pcm16kMono(),
+                                snapshot.segments()),
+                        segments -> pushSegments(safeSession, true, segments),
+                        event -> {})
+                : new OmiListenSession(
+                        user,
+                        spaceId,
+                        deviceId,
+                        source,
+                        codec,
+                        channels,
+                        language,
+                        properties.getAudio().getUtteranceSilenceMs(),
+                        timeoutSec * 1000L,
+                        recordedAt,
+                        offlineRecording,
+                        codecNormalizer,
+                        vadDetector,
+                        speechSeparator::enhanceUtterance,
+                        asrRouter::transcribe,
+                        speakerSession::assignFromAudio,
+                        speakerProfileRepository::serializeEmbedding,
+                        (snapshot, listener) -> lifecycleService.finalizeConversationStreaming(
+                                snapshot.userId(),
+                                snapshot.spaceId(),
+                                snapshot.deviceId(),
+                                snapshot.source(),
+                                snapshot.language(),
+                                snapshot.startedAt(),
+                                snapshot.durationMs(),
+                                snapshot.pcm16kMono(),
+                                snapshot.segments(),
+                                true,
+                                listener),
+                        segments -> pushSegments(safeSession, false, segments),
+                        event -> sendJson(safeSession, event));
 
         sessions.put(
                 rawSession.getId(),

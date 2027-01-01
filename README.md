@@ -26,7 +26,7 @@
 ---
 
 > **Community Edition Notice**: `omi-ai` is an **independent, community-built self-hosted edition** compatible with [BasedHardware/omi](https://github.com/BasedHardware/omi) open-source wearables and protocols (not affiliated with or endorsed by BasedHardware).  
-> **v0.4.0 Available Now**: Real pure-CPU **Sherpa-ONNX ASR** (`net.dreamlu:mica-sherpa-onnx`, Whisper-Tiny int8 / streaming Zipformer zh-en — **zero fake placeholder transcripts**), zero-GPU `docker compose --profile local-asr` OpenAI-compatible CPU sidecar (`ghcr.io/speaches-ai/speaches:latest-cpu`), verified clean-room downloadable URLs in `docs/models.manifest.example.json` (`Silero VAD v5`, `NeMo TitaNet-Small`, `Whisper-Tiny int8`), explicit Web UI readiness alert with one-click pull / Key config, and **Official Omi App Developer Webhook** receivers (`POST /v1/webhooks/omi/transcript` & `POST /v1/webhooks/omi/memory` syncing MySQL + Qdrant + Obsidian with JWT or `uid + secret` auth & idempotency).
+> **v0.5.0 Available Now**: Portable **Self-Hosted Profile** export (`GET /api/self-hosted/profile`) & **multi-device local rename/tags** (`/v1/devices`), **finish-first streaming incremental summaries** over WebSocket + SSE (`GET /v1/conversations/{id}/summary/stream`), and **pluggable Memory Sinks** (`/v1/memory-sinks`) with enriched Obsidian Vault export + **SSRF-guarded external webhooks** (retry backoff + HMAC signing). Also includes pure-CPU **Sherpa-ONNX ASR**, zero-GPU `--profile local-asr` sidecar, and Official Omi App Custom STT + Developer Webhooks.
 
 ## Why `omi-ai`?
 
@@ -114,6 +114,8 @@ Once healthy:
 - **Web Three-Column Workspace**: `http://localhost:3000` (default local account: `admin` / `omi123456`)
   - Click **Start Recording (开始录音)** in the topbar to stream live browser mic audio directly to `/v4/listen`, or **Import Audio (导入音频)** to upload `.wav` recordings with instant speaker diarization—zero wearable hardware required to try!
   - Open **Settings / MCP (设置 / MCP)** to hot-configure DeepSeek / Qwen / Volcengine / OpenAI / Ollama keys without restarting Docker, inspect clean-room ONNX status, or copy your one-click MCP config.
+- **Self-Hosted Profile Export**: `http://localhost:3000/api/self-hosted/profile` (one-click JSON copy/download wizard with Custom STT WS URL, Developer Webhooks, auth header templates & paired device nicknames)
+- **Streaming Summary SSE**: `http://localhost:3000/v1/conversations/{id}/summary/stream` (finish-first incremental `summary_title`, `summary_delta`, `action_item`, and `summary_done` events)
 - **Standard MCP Endpoint**: `http://localhost:3000/mcp` (JSON-RPC 2.0 Streamable HTTP)
 - **Official Omi App Custom STT Endpoint**: `ws://localhost:3000/v1/custom-stt` (works with official iOS & Android Omi App live transcription and saved-recordings offline sync)
 - **Official Omi App Developer Webhooks**: `http://localhost:3000/v1/webhooks/omi/transcript` & `http://localhost:3000/v1/webhooks/omi/memory` (copyable with token inside **Settings / MCP**)
@@ -165,7 +167,7 @@ Already using the official Omi iOS or Android app? No need to recompile or sidel
 
 ### Connect Android BLE Companion in 3 Steps
 
-1. Download **`omi-ai-companion-v0.3.1.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
+1. Download **`omi-ai-companion-v0.5.0.apk`** from [GitHub Releases](https://github.com/joey-zhou/omi-ai/releases) and install on Android.
 2. Open the **Profile / Node** tab, enter your self-hosted LAN/domain URL (e.g. `http://192.168.x.x:8080`), and sign in with `admin` / `omi123456` (or register a new local user).
 3. Switch to the **Device** tab to scan & pair any Omi Pendant / Omi Glass / ESP32-S3 device over BLE GATT (`19b10000-...`)—or tap **Simulate** to test without hardware.
 
@@ -212,8 +214,11 @@ For complete protocol documentation (BLE GATT UUIDs, audio codec IDs `0/1/10/11/
 
 ---
 
-## Implemented Capabilities (`v0.4.0`)
+## Implemented Capabilities (`v0.5.0`)
 
+- [x] **Self-Hosted Profile & Multi-Device Local Rename**: `GET /api/self-hosted/profile` exports copy-ready Custom STT WS URLs, Developer Webhook URLs, auth header templates (zero leaked secrets), and paired device metadata. `/v1/devices` manages local nicknames (e.g. `办公吊坠`), default languages, and binding tags across timeline, headers, and exports.
+- [x] **Finish-First Streaming Incremental Summaries**: Recording end persists transcript segments first, streams readable `summary_title` / `summary_delta` / `action_item` / `summary_done` fragments over WebSocket and SSE (`GET /v1/conversations/{id}/summary/stream`), and offloads WAV persistence, Qdrant indexing, Memory Sinks, and enterprise webhook cards to virtual threads.
+- [x] **Pluggable Memory Sinks & SSRF-Guarded Webhooks**: `/v1/memory-sinks` dispatches completed memories to Obsidian Vaults (with `device_name` and custom tags in YAML frontmatter) or external memory webhooks using device/tag/segment rules, optional transcript inclusion, HMAC-SHA256 signing, exponential-backoff retries, and fail-closed SSRF + redirect protection (`OMI_MEMORY_SINK_ALLOW_PRIVATE_URLS=false` by default).
 - [x] **Real Pure-CPU Sherpa-ONNX ASR & Zero-GPU Sidecar**: Replaced all placeholder stubs with real `com.k2fsa.sherpa.onnx` CPU inference (Whisper-Tiny int8 MIT / streaming Zipformer zh-en Apache-2.0), optional `docker compose --profile local-asr` OpenAI-compatible sidecar (`speaches:latest-cpu`), verified clean-room URLs in [docs/models.manifest.example.json](docs/models.manifest.example.json), and explicit Web UI warning banners when weights or keys are absent.
 - [x] **Official Omi App Developer Webhooks**: `POST /v1/webhooks/omi/transcript` (incremental segment dedupe) and `POST /v1/webhooks/omi/memory` (MySQL + Qdrant + Obsidian disk vault sync), supporting JWT or constant-time `OMI_WEBHOOK_SECRET` + `uid` auth and one-click URL copying in **Settings / MCP**.
 
@@ -273,7 +278,8 @@ omi-ai/
 - **`v0.2.0` (Shipped)**: Clean-room ONNX model pack registry & HuggingFace guide ([docs/MODELS.md](docs/MODELS.md)), ReSpeaker XVF3800 360° DOA + voiceprint spatial conference mode, WeCom/Feishu/DingTalk/Slack webhook cards, Team Shared Knowledge Spaces RBAC, Obsidian bidirectional Markdown/Vault sync, and air-gapped offline bundle packager.
 - **`v0.3.0` / `v0.3.1` (Shipped)**: Browser live microphone recording (`/v4/listen`) & audio file upload, standard Streamable HTTP MCP Server (`POST /mcp` · 5 voice-memory tools), hot-configurable LLM/ASR Web UI, Daily/Weekly Memory Digests, GHCR prebuilt Docker images, and Official Omi App Custom STT (`WS /v1/custom-stt`).
 - **`v0.4.0` (Shipped)**: Real pure-CPU Sherpa-ONNX ASR (zero fake placeholder transcripts), zero-GPU `docker compose --profile local-asr` CPU sidecar, real verified clean-room model manifest (`Silero VAD v5`, `NeMo TitaNet-Small`, `Whisper-Tiny int8`), explicit Web UI ASR readiness banner, and Official Omi App Developer Webhooks (`POST /v1/webhooks/omi/{transcript,memory}`).
-- **`v0.5` (Next)**: Mobile team-space switcher, multi-language real-time translation overlay, and automated release packaging.
+- **`v0.5.0` (Shipped)**: Self-Hosted Profile export (`GET /api/self-hosted/profile`), multi-device local rename/tags (`/v1/devices`), finish-first streaming incremental summaries (`WS` + `SSE /v1/conversations/{id}/summary/stream`), and pluggable Memory Sinks (`/v1/memory-sinks`) with enriched Obsidian Vault export and SSRF-guarded external webhooks.
+- **`v0.6` (Next)**: Mobile team-space switcher, multi-language real-time translation overlay, and automated release packaging.
 
 ---
 

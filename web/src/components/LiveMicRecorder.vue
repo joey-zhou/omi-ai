@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import { AudioOutlined, BorderOutlined, CloudUploadOutlined } from '@ant-design/icons-vue';
 import { buildWsListenUrl, uploadAudioRecording } from '../api/omiApi';
+import type { SummaryStreamEvent } from '../api/omiApi';
 
 const props = defineProps<{
   token: string;
@@ -12,6 +13,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'liveSegment', seg: { speaker: string; text: string }): void;
   (e: 'recordingState', active: boolean): void;
+  (e: 'summaryEvent', evt: SummaryStreamEvent): void;
   (e: 'conversationReady', conversationId: number): void;
 }>();
 
@@ -25,6 +27,7 @@ let audioCtx: AudioContext | null = null;
 let mediaStream: MediaStream | null = null;
 let processor: ScriptProcessorNode | null = null;
 let timerHandle: number | null = null;
+let closeSafetyTimer: number | null = null;
 
 function formatElapsed(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -69,9 +72,25 @@ async function startRecording() {
               emit('liveSegment', { speaker: seg.speaker || 'Speaker A', text: seg.text });
             }
           }
+        } else if (
+          data?.type === 'memory_processing_started' ||
+          data?.type === 'summary_title' ||
+          data?.type === 'summary_delta' ||
+          data?.type === 'action_item' ||
+          data?.type === 'summary_done'
+        ) {
+          emit('summaryEvent', data as SummaryStreamEvent);
         } else if (data?.type === 'memory_created' && data.conversation_id) {
+          if (closeSafetyTimer != null) {
+            clearTimeout(closeSafetyTimer);
+            closeSafetyTimer = null;
+          }
           message.success(`录音已归档至记录 #${data.conversation_id}`);
           emit('conversationReady', Number(data.conversation_id));
+          if (ws && ws.readyState === WebSocket.OPEN && !recording.value) {
+            ws.close();
+            ws = null;
+          }
         }
       } catch {
         // Ignore non-JSON frames
@@ -110,17 +129,25 @@ function stopRecording(sendFinalize = true) {
     timerHandle = null;
   }
   if (ws && ws.readyState === WebSocket.OPEN && sendFinalize) {
-    ws.send(JSON.stringify({ type: 'finalize' }));
-    const closing = ws;
-    window.setTimeout(() => {
-      if (closing.readyState === WebSocket.OPEN) {
-        closing.close();
+    const activeSocket = ws;
+    activeSocket.send(JSON.stringify({ type: 'finalize' }));
+    if (closeSafetyTimer != null) {
+      clearTimeout(closeSafetyTimer);
+    }
+    // Keep socket open until memory_created arrives so finish-first summary deltas complete cleanly.
+    closeSafetyTimer = window.setTimeout(() => {
+      if (activeSocket.readyState === WebSocket.OPEN) {
+        activeSocket.close();
       }
-    }, 3500);
+      if (ws === activeSocket) {
+        ws = null;
+      }
+      closeSafetyTimer = null;
+    }, 30000);
   } else if (ws) {
     ws.close();
+    ws = null;
   }
-  ws = null;
   cleanupAudio();
   recording.value = false;
   emit('recordingState', false);
@@ -173,6 +200,10 @@ async function onAudioPicked(evt: Event) {
 }
 
 onBeforeUnmount(() => {
+  if (closeSafetyTimer != null) {
+    clearTimeout(closeSafetyTimer);
+    closeSafetyTimer = null;
+  }
   if (recording.value) {
     stopRecording(false);
   }

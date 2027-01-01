@@ -11,9 +11,12 @@ import io.github.joeyzhou.omi.audio.model.CleanRoomModelRegistry;
 import io.github.joeyzhou.omi.audio.speaker.SpeakerDiarizationService;
 import io.github.joeyzhou.omi.audio.speaker.SpeakerProfileRepository;
 import io.github.joeyzhou.omi.config.OmiProperties;
+import io.github.joeyzhou.omi.device.DeviceService;
 import io.github.joeyzhou.omi.memory.ConversationLifecycleService;
 import io.github.joeyzhou.omi.memory.MemoryModels;
 import io.github.joeyzhou.omi.memory.MemoryRepository;
+import io.github.joeyzhou.omi.memory.SummaryStreamEvent;
+import io.github.joeyzhou.omi.memory.SummaryStreamHub;
 import io.github.joeyzhou.omi.security.AuthContext;
 import io.github.joeyzhou.omi.security.AuthUser;
 import io.github.joeyzhou.omi.space.TeamSpaceService;
@@ -47,6 +50,7 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * Three-column workspace REST endpoints: filtered timeline, HTTP Range WAV streaming for WaveSurfer,
@@ -66,6 +70,8 @@ public class WorkspaceController {
     private final SpeechSeparationProcessor speechSeparator;
     private final AsrRouter asrRouter;
     private final ConversationLifecycleService lifecycleService;
+    private final SummaryStreamHub summaryStreamHub;
+    private final DeviceService deviceService;
     private final OmiProperties properties;
 
     public WorkspaceController(
@@ -79,6 +85,8 @@ public class WorkspaceController {
             SpeechSeparationProcessor speechSeparator,
             AsrRouter asrRouter,
             ConversationLifecycleService lifecycleService,
+            SummaryStreamHub summaryStreamHub,
+            DeviceService deviceService,
             OmiProperties properties) {
         this.memoryRepository = memoryRepository;
         this.diarizationService = diarizationService;
@@ -90,6 +98,8 @@ public class WorkspaceController {
         this.speechSeparator = speechSeparator;
         this.asrRouter = asrRouter;
         this.lifecycleService = lifecycleService;
+        this.summaryStreamHub = summaryStreamHub;
+        this.deviceService = deviceService;
         this.properties = properties;
     }
 
@@ -179,7 +189,39 @@ public class WorkspaceController {
         List<MemoryModels.ConversationSummary> items = memoryRepository.listConversationsFiltered(
                 user.userId(), spaceId, date, deviceId, keyword, limit, offset);
         List<String> devices = memoryRepository.listDistinctDevices(user.userId(), spaceId);
-        return new WorkspaceTimelineResponse(items, devices);
+        List<DeviceService.DeviceProfile> deviceProfiles = deviceService.listDevices(user.userId());
+        return new WorkspaceTimelineResponse(items, devices, deviceProfiles);
+    }
+
+    /**
+     * Streams incremental summary title, delta chunks, and action items over SSE for live or finished conversations.
+     */
+    @GetMapping(value = "/conversations/{id}/summary/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamConversationSummary(@PathVariable long id) throws IOException {
+        AuthUser user = AuthContext.requireUser();
+        MemoryModels.ConversationDetail detail = teamSpaceService.findReadableConversation(user.userId(), id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
+
+        SseEmitter active = summaryStreamHub.subscribeIfPresent(id);
+        if (active != null) {
+            return active;
+        }
+        SseEmitter emitter = new SseEmitter(15_000L);
+        emitter.send(SseEmitter.event().name("summary_started").data(SummaryStreamEvent.started(id)));
+        String title = detail.conversation().title();
+        if (title != null && !title.isBlank()) {
+            emitter.send(SseEmitter.event().name("summary_title").data(SummaryStreamEvent.title(id, title)));
+        }
+        String summary = detail.conversation().summary();
+        if (summary != null && !summary.isBlank()) {
+            emitter.send(SseEmitter.event().name("summary_delta").data(SummaryStreamEvent.delta(id, summary)));
+        }
+        for (MemoryModels.ActionItem item : detail.actionItems()) {
+            emitter.send(SseEmitter.event().name("action_item").data(SummaryStreamEvent.actionItem(id, item.description())));
+        }
+        emitter.send(SseEmitter.event().name("summary_done").data(SummaryStreamEvent.done(id, title)));
+        emitter.complete();
+        return emitter;
     }
 
     @GetMapping("/conversations/{id}/audio")
@@ -294,7 +336,8 @@ public class WorkspaceController {
 
     public record WorkspaceTimelineResponse(
             List<MemoryModels.ConversationSummary> conversations,
-            List<String> devices) {
+            List<String> devices,
+            List<DeviceService.DeviceProfile> deviceProfiles) {
     }
 
     public record ActionItemUpdateRequest(boolean completed) {

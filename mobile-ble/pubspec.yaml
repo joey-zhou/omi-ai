@@ -1,7 +1,7 @@
 name: omi_ai_companion
 description: Lightweight, zero-Firebase Flutter BLE companion app for omi-ai (Omi Pendant & Omi Glass).
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.5.0+5
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

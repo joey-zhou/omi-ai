@@ -33,7 +33,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         if (path.equals("/v1/custom-stt") || path.startsWith("/v1/webhooks/omi/")) {
             return true;
         }
-        return !path.startsWith("/v1/") && !path.equals("/mcp") && !path.startsWith("/mcp/");
+        return !path.startsWith("/v1/")
+                && !path.equals("/api/self-hosted")
+                && !path.startsWith("/api/self-hosted/")
+                && !path.equals("/mcp")
+                && !path.startsWith("/mcp/");
     }
 
     @Override

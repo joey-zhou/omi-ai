@@ -97,6 +97,13 @@ public class MemoryRepository {
                 conversationId);
     }
 
+    public void updateConversationAudioPath(long conversationId, String audioPath) {
+        jdbcTemplate.update(
+                "UPDATE omi_conversation SET audio_path = ? WHERE id = ?",
+                audioPath,
+                conversationId);
+    }
+
     public void updateConversationTiming(long conversationId, long durationMs, Instant endedAt) {
         jdbcTemplate.update(
                 "UPDATE omi_conversation SET duration_ms = ?, ended_at = ? WHERE id = ?",

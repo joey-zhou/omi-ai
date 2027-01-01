@@ -5,18 +5,37 @@ import {
   ApiOutlined,
   CheckCircleOutlined,
   CopyOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
   FileTextOutlined,
   SafetyCertificateOutlined,
+  SendOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons-vue';
-import type { MemoryDigest, ModelPackStatus, RuntimeSettingsView } from '../api/omiApi';
+import type {
+  DeviceProfile,
+  MemoryDigest,
+  MemorySinkItem,
+  ModelPackStatus,
+  RuntimeSettingsView,
+  SelfHostedProfile
+} from '../api/omiApi';
 import {
+  buildAuthorizedUrl,
+  createMemorySink,
+  deleteMemorySink,
+  fetchSelfHostedProfile,
   generateDigest,
   getRuntimeSettings,
+  listDevices,
   listDigests,
+  listMemorySinks,
   listModelStatus,
+  testMemorySink,
   testRuntimeSettings,
-  updateRuntimeSettings
+  toggleMemorySink,
+  updateRuntimeSettings,
+  upsertDevice
 } from '../api/omiApi';
 
 const props = defineProps<{
@@ -24,16 +43,17 @@ const props = defineProps<{
   activeSpaceId: number | null;
   settingsModalOpen: boolean;
   digestModalOpen: boolean;
-  initialSettingsTab?: 'llm' | 'models' | 'mcp';
+  initialSettingsTab?: 'llm' | 'devices' | 'sinks' | 'models' | 'mcp';
 }>();
 
 const emit = defineEmits<{
   (e: 'update:settingsModalOpen', val: boolean): void;
   (e: 'update:digestModalOpen', val: boolean): void;
   (e: 'settingsUpdated', view: RuntimeSettingsView): void;
+  (e: 'devicesUpdated', list: DeviceProfile[]): void;
 }>();
 
-const settingsTab = ref<'llm' | 'models' | 'mcp'>('llm');
+const settingsTab = ref<'llm' | 'devices' | 'sinks' | 'models' | 'mcp'>('llm');
 const settings = ref<RuntimeSettingsView | null>(null);
 const llmProvider = ref('openai-compatible');
 const llmBaseUrl = ref('https://api.openai.com/v1');
@@ -47,6 +67,26 @@ const savingSettings = ref(false);
 const testingLlm = ref(false);
 
 const modelPacks = ref<ModelPackStatus[]>([]);
+
+const devices = ref<DeviceProfile[]>([]);
+const deviceDrafts = ref<Record<string, { customName: string; defaultLanguage: string; tagsText: string }>>({});
+const newDeviceUid = ref('');
+const newDeviceName = ref('');
+const newDeviceTags = ref('办公吊坠, 随身录音');
+const savingDeviceUid = ref<string | null>(null);
+const selfHostedProfile = ref<SelfHostedProfile | null>(null);
+
+const memorySinks = ref<MemorySinkItem[]>([]);
+const sinkName = ref('');
+const sinkType = ref<'webhook' | 'obsidian_vault'>('webhook');
+const sinkUrl = ref('');
+const sinkSecret = ref('');
+const sinkDeviceUid = ref('');
+const sinkMatchTag = ref('');
+const sinkIncludeTranscript = ref(false);
+const sinkMaxRetries = ref(3);
+const savingSink = ref(false);
+const testingSinkId = ref<number | null>(null);
 
 const digestPeriod = ref<'daily' | 'weekly'>('weekly');
 const digestPushWebhook = ref(false);
@@ -120,7 +160,13 @@ function applyPreset(p: (typeof llmPresets)[number]) {
 
 async function loadSettingsAndModels() {
   try {
-    const [cfg, packs] = await Promise.all([getRuntimeSettings(props.token), listModelStatus(props.token)]);
+    const [cfg, packs, devList, profile, sinks] = await Promise.all([
+      getRuntimeSettings(props.token),
+      listModelStatus(props.token),
+      listDevices(props.token),
+      fetchSelfHostedProfile(props.token, 'zh'),
+      listMemorySinks(props.token, props.activeSpaceId)
+    ]);
     settings.value = cfg;
     llmProvider.value = cfg.llmProvider;
     llmBaseUrl.value = cfg.llmBaseUrl;
@@ -131,8 +177,171 @@ async function loadSettingsAndModels() {
     asrModel.value = cfg.asrModel;
     asrApiKey.value = cfg.asrApiKeyMasked;
     modelPacks.value = packs;
+    syncDeviceDrafts(devList);
+    devices.value = devList;
+    selfHostedProfile.value = profile;
+    memorySinks.value = sinks;
   } catch (err) {
     message.error(err instanceof Error ? err.message : '加载系统设置失败');
+  }
+}
+
+function syncDeviceDrafts(list: DeviceProfile[]) {
+  const next: Record<string, { customName: string; defaultLanguage: string; tagsText: string }> = {};
+  for (const d of list) {
+    next[d.deviceUid] = {
+      customName: d.customName ?? '',
+      defaultLanguage: d.defaultLanguage || 'zh',
+      tagsText: (d.tags ?? []).join(', ')
+    };
+  }
+  deviceDrafts.value = next;
+}
+
+async function saveDeviceMetadata(uid: string) {
+  const draft = deviceDrafts.value[uid];
+  if (!draft) return;
+  savingDeviceUid.value = uid;
+  try {
+    await upsertDevice(props.token, uid, {
+      customName: draft.customName.trim() || null,
+      defaultLanguage: draft.defaultLanguage || 'zh',
+      tags: draft.tagsText
+        .split(/[,，]/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+    });
+    const updated = await listDevices(props.token);
+    syncDeviceDrafts(updated);
+    devices.value = updated;
+    selfHostedProfile.value = await fetchSelfHostedProfile(props.token, 'zh');
+    emit('devicesUpdated', updated);
+    message.success(`已保存设备「${draft.customName.trim() || uid}」配置`);
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '保存设备配置失败');
+  } finally {
+    savingDeviceUid.value = null;
+  }
+}
+
+async function registerDevice() {
+  const uid = newDeviceUid.value.trim();
+  if (!uid) {
+    message.warning('请输入设备 UID');
+    return;
+  }
+  savingDeviceUid.value = uid;
+  try {
+    await upsertDevice(props.token, uid, {
+      customName: newDeviceName.value.trim() || null,
+      defaultLanguage: 'zh',
+      tags: newDeviceTags.value
+        .split(/[,，]/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+    });
+    newDeviceUid.value = '';
+    newDeviceName.value = '';
+    const updated = await listDevices(props.token);
+    syncDeviceDrafts(updated);
+    devices.value = updated;
+    selfHostedProfile.value = await fetchSelfHostedProfile(props.token, 'zh');
+    emit('devicesUpdated', updated);
+    message.success('已登记配对设备元数据');
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '登记设备失败');
+  } finally {
+    savingDeviceUid.value = null;
+  }
+}
+
+function downloadProfileJson() {
+  if (!selfHostedProfile.value) return;
+  const blob = new Blob([JSON.stringify(selfHostedProfile.value, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'omi-self-hosted-profile.json';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportObsidianBundle() {
+  const params = new URLSearchParams();
+  if (props.activeSpaceId != null) params.set('space_id', String(props.activeSpaceId));
+  if (sinkDeviceUid.value.trim()) params.set('device_id', sinkDeviceUid.value.trim());
+  const qs = params.toString();
+  window.open(buildAuthorizedUrl(`/v1/export/obsidian${qs ? `?${qs}` : ''}`, props.token), '_blank');
+}
+
+async function handleCreateSink() {
+  if (!sinkName.value.trim()) {
+    message.warning('请填写规则名称');
+    return;
+  }
+  if (sinkType.value === 'webhook' && !sinkUrl.value.trim()) {
+    message.warning('请填写外部记忆 Webhook URL');
+    return;
+  }
+  savingSink.value = true;
+  try {
+    await createMemorySink(props.token, {
+      spaceId: props.activeSpaceId,
+      name: sinkName.value.trim(),
+      sinkType: sinkType.value,
+      endpointUrl: sinkType.value === 'webhook' ? sinkUrl.value.trim() : undefined,
+      secret: sinkSecret.value.trim() || undefined,
+      matchDeviceUid: sinkDeviceUid.value.trim() || undefined,
+      matchTag: sinkMatchTag.value.trim() || undefined,
+      includeTranscript: sinkIncludeTranscript.value,
+      maxRetries: sinkMaxRetries.value
+    });
+    sinkName.value = '';
+    sinkUrl.value = '';
+    sinkSecret.value = '';
+    sinkMatchTag.value = '';
+    memorySinks.value = await listMemorySinks(props.token, props.activeSpaceId);
+    message.success('已添加 Memory Sink 导出规则');
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '创建导出规则失败');
+  } finally {
+    savingSink.value = false;
+  }
+}
+
+async function handleToggleSink(item: MemorySinkItem, checked: boolean) {
+  try {
+    const updated = await toggleMemorySink(props.token, item.id, checked);
+    item.enabled = updated.enabled;
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '更新状态失败');
+  }
+}
+
+async function handleTestSink(id: number) {
+  testingSinkId.value = id;
+  try {
+    const res = await testMemorySink(props.token, id);
+    memorySinks.value = await listMemorySinks(props.token, props.activeSpaceId);
+    if (res.delivered) {
+      message.success(`测试送达（${res.status} · 尝试 ${res.attempts} 次）`);
+    } else {
+      message.error(`投递失败：${res.status} · ${res.message}`);
+    }
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '测试失败');
+  } finally {
+    testingSinkId.value = null;
+  }
+}
+
+async function handleDeleteSink(id: number) {
+  try {
+    await deleteMemorySink(props.token, id);
+    memorySinks.value = memorySinks.value.filter((s) => s.id !== id);
+    message.success('已删除导出规则');
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '删除失败');
   }
 }
 
@@ -264,11 +473,17 @@ watch(
       <button class="omi-pill-tab" :class="{ active: settingsTab === 'llm' }" @click="settingsTab = 'llm'">
         LLM / ASR 热配置
       </button>
+      <button class="omi-pill-tab" :class="{ active: settingsTab === 'devices' }" @click="settingsTab = 'devices'">
+        设备与 Profile
+      </button>
+      <button class="omi-pill-tab" :class="{ active: settingsTab === 'sinks' }" @click="settingsTab = 'sinks'">
+        记忆导出 Sink
+      </button>
       <button class="omi-pill-tab" :class="{ active: settingsTab === 'models' }" @click="settingsTab = 'models'">
-        洁净 ONNX 模型
+        ONNX 模型
       </button>
       <button class="omi-pill-tab" :class="{ active: settingsTab === 'mcp' }" @click="settingsTab = 'mcp'">
-        MCP 与官方 App 接入
+        MCP / App
       </button>
     </div>
 
@@ -337,6 +552,133 @@ watch(
       <div class="cfg-actions">
         <a-button :loading="testingLlm" @click="probeLlm">测试 LLM 连通性</a-button>
         <a-button type="primary" :loading="savingSettings" @click="saveRuntimeConfig">保存并立即生效</a-button>
+      </div>
+    </div>
+
+    <div v-else-if="settingsTab === 'devices'" class="cfg-stack">
+      <div class="cfg-card">
+        <div class="cfg-head">
+          <span class="cfg-title">多设备本地重命名与标签</span>
+        </div>
+        <div class="cfg-grid" style="grid-template-columns: 1.1fr 1fr 1fr auto">
+          <a-input v-model:value="newDeviceUid" size="small" placeholder="设备 UID" />
+          <a-input v-model:value="newDeviceName" size="small" placeholder="昵称（如 办公吊坠）" />
+          <a-input v-model:value="newDeviceTags" size="small" placeholder="标签，逗号分隔" />
+          <a-button size="small" type="primary" :loading="savingDeviceUid === newDeviceUid" @click="registerDevice">登记</a-button>
+        </div>
+        <div v-if="devices.length === 0" class="cfg-muted" style="margin-top: 10px">暂无已配对或已录音设备。</div>
+        <div v-else class="device-list">
+          <div v-for="d in devices" :key="d.deviceUid" class="device-row">
+            <div class="cfg-path" style="margin: 0 0 6px">{{ d.deviceUid }}</div>
+            <div class="cfg-grid" style="grid-template-columns: 1fr 90px 1fr auto">
+              <a-input v-model:value="deviceDrafts[d.deviceUid].customName" size="small" placeholder="本地昵称" />
+              <a-select v-model:value="deviceDrafts[d.deviceUid].defaultLanguage" size="small">
+                <a-select-option value="zh">zh</a-select-option>
+                <a-select-option value="en">en</a-select-option>
+                <a-select-option value="ja">ja</a-select-option>
+              </a-select>
+              <a-input v-model:value="deviceDrafts[d.deviceUid].tagsText" size="small" placeholder="标签（逗号分隔）" />
+              <a-button size="small" type="primary" ghost :loading="savingDeviceUid === d.deviceUid" @click="saveDeviceMetadata(d.deviceUid)">
+                保存
+              </a-button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="selfHostedProfile" class="cfg-card">
+        <div class="cfg-head">
+          <span class="cfg-title">Self-Hosted Profile 一键导出（/api/self-hosted/profile）</span>
+          <div style="display: flex; gap: 6px">
+            <a-button size="small" @click="copyText(JSON.stringify(selfHostedProfile, null, 2), 'Self-Hosted Profile JSON')">
+              <template #icon><CopyOutlined /></template>
+              复制 JSON
+            </a-button>
+            <a-button size="small" type="primary" @click="downloadProfileJson">
+              <template #icon><DownloadOutlined /></template>
+              导出文件
+            </a-button>
+          </div>
+        </div>
+        <div class="kv-copy-row">
+          <code class="kv-code">{{ selfHostedProfile.endpoints.customSttWsUrl }}</code>
+          <a-button size="small" @click="copyText(selfHostedProfile.endpoints.customSttWsUrl, 'Custom STT URL')">复制</a-button>
+        </div>
+        <div class="kv-copy-row" style="margin-top: 6px">
+          <code class="kv-code">{{ selfHostedProfile.endpoints.memoryWebhookUrl }}</code>
+          <a-button size="small" @click="copyText(selfHostedProfile.endpoints.memoryWebhookUrl, 'Memory Webhook URL')">复制</a-button>
+        </div>
+        <div class="kv-copy-row" style="margin-top: 6px">
+          <code class="kv-code">{{ selfHostedProfile.auth.customSttHeaderExample }}</code>
+          <a-button size="small" @click="copyText(selfHostedProfile.auth.customSttHeaderExample, '鉴权头示例')">复制</a-button>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="settingsTab === 'sinks'" class="cfg-stack">
+      <div class="cfg-card">
+        <div class="cfg-head">
+          <span class="cfg-title">Obsidian 兼容 Markdown 笔记包</span>
+          <a-button size="small" type="primary" @click="exportObsidianBundle">
+            <template #icon><DownloadOutlined /></template>
+            一键导出 .zip
+          </a-button>
+        </div>
+        <div class="cfg-muted">导出的笔记包含 YAML frontmatter、设备昵称、时间戳转写与可勾选待办清单。</div>
+      </div>
+
+      <div class="cfg-card">
+        <div class="cfg-head">
+          <span class="cfg-title">新增 Memory Sink 自动分发规则</span>
+        </div>
+        <div class="cfg-grid" style="grid-template-columns: 140px 1fr">
+          <a-select v-model:value="sinkType" size="small">
+            <a-select-option value="webhook">外部 Webhook</a-select-option>
+            <a-select-option value="obsidian_vault">Obsidian Vault</a-select-option>
+          </a-select>
+          <a-input v-model:value="sinkName" size="small" placeholder="规则名称（如 个人知识库同步）" />
+        </div>
+        <a-input
+          v-if="sinkType === 'webhook'"
+          v-model:value="sinkUrl"
+          size="small"
+          placeholder="https://...（默认启用 SSRF 防护拦截内网/回环地址）"
+          style="margin-top: 8px"
+        />
+        <div class="cfg-grid" style="margin-top: 8px">
+          <a-input v-model:value="sinkDeviceUid" size="small" placeholder="按设备 UID 过滤（选填）" />
+          <a-input v-model:value="sinkMatchTag" size="small" placeholder="按设备标签过滤（如 办公吊坠）" />
+        </div>
+        <div class="sink-opts-row">
+          <a-input-password v-if="sinkType === 'webhook'" v-model:value="sinkSecret" size="small" placeholder="HMAC Secret（选填）" style="flex: 1" />
+          <a-checkbox v-model:checked="sinkIncludeTranscript">含完整转写</a-checkbox>
+          <a-input-number v-model:value="sinkMaxRetries" size="small" :min="1" :max="5" style="width: 68px" title="失败重试次数" />
+          <a-button size="small" type="primary" :loading="savingSink" @click="handleCreateSink">添加规则</a-button>
+        </div>
+      </div>
+
+      <div v-if="memorySinks.length > 0" class="device-list">
+        <div v-for="s in memorySinks" :key="s.id" class="model-row">
+          <div style="min-width: 0; flex: 1">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+              <span class="lic-pill">{{ s.sinkType === 'webhook' ? 'Webhook' : 'Obsidian' }}</span>
+              <strong>{{ s.name }}</strong>
+              <span v-if="s.lastStatus" class="status-pill" :class="{ active: s.lastStatus === 'DELIVERED' || s.lastStatus === 'OK' }">
+                {{ s.lastStatus }}
+              </span>
+            </div>
+            <div class="cfg-path">{{ s.endpointUrl || '本地 Obsidian Vault 目录' }}</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0">
+            <a-switch size="small" :checked="s.enabled" @change="(val: boolean | string | number) => handleToggleSink(s, Boolean(val))" />
+            <a-button size="small" :loading="testingSinkId === s.id" @click="handleTestSink(s.id)">
+              <template #icon><SendOutlined /></template>
+            </a-button>
+            <a-button size="small" type="text" danger @click="handleDeleteSink(s.id)">
+              <DeleteOutlined />
+            </a-button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -633,6 +975,28 @@ watch(
   line-height: 1.7;
   color: #1e293b;
   white-space: pre-wrap;
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.device-row {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e6ebf2;
+}
+
+.sink-opts-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 
 .digest-empty {

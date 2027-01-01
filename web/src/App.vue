@@ -27,9 +27,11 @@ import type {
   AuthUser,
   ConversationDetail,
   ConversationSummary,
+  DeviceProfile,
   LoginResult,
   MemoryMatch,
   SpeakerSummary,
+  SummaryStreamEvent,
   TeamSpace,
   TranscriptSegment,
   VisionFrame
@@ -71,6 +73,7 @@ const filterKeyword = ref('');
 const loadingList = ref(false);
 const conversations = ref<ConversationSummary[]>([]);
 const devices = ref<string[]>([]);
+const deviceProfiles = ref<DeviceProfile[]>([]);
 
 const semanticQuery = ref('');
 const searchingMemory = ref(false);
@@ -99,7 +102,7 @@ const activeSpaceId = ref<number | null>(null);
 const spaceModalOpen = ref(false);
 const webhookModalOpen = ref(false);
 const settingsModalOpen = ref(false);
-const settingsInitialTab = ref<'llm' | 'models' | 'mcp'>('llm');
+const settingsInitialTab = ref<'llm' | 'devices' | 'sinks' | 'models' | 'mcp'>('llm');
 const asrReady = ref(true);
 const asrStatusMessage = ref('');
 const digestModalOpen = ref(false);
@@ -108,6 +111,25 @@ const mdImportRef = ref<HTMLInputElement | null>(null);
 const importingMd = ref(false);
 const liveRecording = ref(false);
 const liveCaptions = ref<Array<{ speaker: string; text: string }>>([]);
+const streamingSummary = ref<{ active: boolean; title: string; text: string; actions: string[] }>({
+  active: false,
+  title: '',
+  text: '',
+  actions: []
+});
+
+const deviceNameByUid = computed(() => {
+  const map: Record<string, string> = {};
+  for (const d of deviceProfiles.value) {
+    map[d.deviceUid] = d.displayName || d.deviceUid;
+  }
+  return map;
+});
+
+function deviceDisplayName(uid: string | null | undefined, fallback?: string): string {
+  if (!uid) return fallback || 'omi';
+  return deviceNameByUid.value[uid] || uid;
+}
 
 const speakerPalette = [
   { bg: '#e0ecff', fg: '#1d4ed8' },
@@ -221,6 +243,9 @@ async function loadTimeline(keepSelection = true) {
     });
     conversations.value = res.conversations;
     devices.value = res.devices;
+    if (res.deviceProfiles) {
+      deviceProfiles.value = res.deviceProfiles;
+    }
     if (res.conversations.length === 0) {
       if (!keepSelection) {
         selectedId.value = null;
@@ -466,6 +491,24 @@ function onRecordingState(active: boolean) {
   liveRecording.value = active;
   if (active) {
     liveCaptions.value = [];
+    streamingSummary.value = { active: false, title: '', text: '', actions: [] };
+  }
+}
+
+function onSummaryEvent(evt: SummaryStreamEvent) {
+  if (evt.type === 'memory_processing_started') {
+    streamingSummary.value = { active: true, title: '', text: '', actions: [] };
+  } else if (evt.type === 'summary_title' && evt.title) {
+    streamingSummary.value.active = true;
+    streamingSummary.value.title = evt.title;
+  } else if (evt.type === 'summary_delta' && evt.delta) {
+    streamingSummary.value.active = true;
+    streamingSummary.value.text += evt.delta;
+  } else if (evt.type === 'action_item' && evt.action_item) {
+    streamingSummary.value.active = true;
+    streamingSummary.value.actions = [...streamingSummary.value.actions, evt.action_item];
+  } else if (evt.type === 'summary_done') {
+    streamingSummary.value.active = false;
   }
 }
 
@@ -475,6 +518,7 @@ function onLiveSegment(seg: { speaker: string; text: string }) {
 
 async function onRecordedConversationReady(conversationId: number) {
   liveCaptions.value = [];
+  streamingSummary.value = { active: false, title: '', text: '', actions: [] };
   await loadTimeline(false);
   await selectConversation(conversationId);
 }
@@ -518,6 +562,7 @@ onMounted(() => {
             :space-id="activeSpaceId"
             @recording-state="onRecordingState"
             @live-segment="onLiveSegment"
+            @summary-event="onSummaryEvent"
             @conversation-ready="onRecordedConversationReady"
           />
           <a-button size="small" @click="digestModalOpen = true">
@@ -612,7 +657,7 @@ onMounted(() => {
                   @change="loadTimeline(false)"
                 >
                   <a-select-option value="">全部设备</a-select-option>
-                  <a-select-option v-for="dev in devices" :key="dev" :value="dev">{{ dev }}</a-select-option>
+                  <a-select-option v-for="dev in devices" :key="dev" :value="dev">{{ deviceDisplayName(dev) }}</a-select-option>
                 </a-select>
                 <button v-if="hasActiveFilter" class="filter-reset" @click="resetFilters">重置</button>
               </div>
@@ -650,7 +695,7 @@ onMounted(() => {
                 </div>
                 <div v-if="conv.summary" class="conv-summary">{{ conv.summary }}</div>
                 <div class="conv-tags">
-                  <span class="mini-tag">{{ conv.deviceId || conv.source || 'omi' }}</span>
+                  <span class="mini-tag">{{ deviceDisplayName(conv.deviceId, conv.source) }}</span>
                   <span class="mini-tag">{{ conv.language }}</span>
                 </div>
               </div>
@@ -706,6 +751,16 @@ onMounted(() => {
             </div>
           </div>
 
+          <div v-if="streamingSummary.active || streamingSummary.text" class="live-mic-banner" style="border-color: #bfdbfe">
+            <div class="live-mic-head" style="color: #1d4ed8">
+              <strong>{{ streamingSummary.title || '正在生成流式摘要…' }}</strong>
+            </div>
+            <div v-if="streamingSummary.text" class="live-mic-sub" style="white-space: pre-wrap">{{ streamingSummary.text }}</div>
+            <div v-if="streamingSummary.actions.length > 0" class="conv-tags" style="margin-top: 6px; flex-wrap: wrap">
+              <span v-for="(item, i) in streamingSummary.actions" :key="i" class="mini-tag">☐ {{ item }}</span>
+            </div>
+          </div>
+
           <template v-if="detail">
             <div class="center-header">
               <div class="center-title-wrap">
@@ -713,7 +768,7 @@ onMounted(() => {
                 <div class="center-sub">
                   <span><ClockCircleOutlined /> {{ formatDateTime(detail.conversation.startedAt) }}</span>
                   <span><SoundOutlined /> {{ formatDuration(detail.conversation.durationMs) }}</span>
-                  <span>设备：{{ detail.conversation.deviceId || detail.conversation.source }}</span>
+                  <span>设备：{{ deviceDisplayName(detail.conversation.deviceId, detail.conversation.source) }}</span>
                 </div>
               </div>
               <div class="center-header-actions">
@@ -931,6 +986,7 @@ onMounted(() => {
         @update:settings-modal-open="(v) => (settingsModalOpen = v)"
         @update:digest-modal-open="(v) => (digestModalOpen = v)"
         @settings-updated="(view) => { asrReady = view.asrReady; asrStatusMessage = view.asrStatusMessage; }"
+        @devices-updated="(list) => (deviceProfiles = list)"
       />
 
       <!-- Omi Glass Frame Lightbox Modal -->

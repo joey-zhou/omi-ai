@@ -1,6 +1,7 @@
 package io.github.joeyzhou.omi.obsidian;
 
 import io.github.joeyzhou.omi.config.OmiProperties;
+import io.github.joeyzhou.omi.device.DeviceService;
 import io.github.joeyzhou.omi.memory.MemoryModels;
 import io.github.joeyzhou.omi.memory.MemoryRepository;
 import io.github.joeyzhou.omi.memory.OmiAiGateway;
@@ -39,6 +40,7 @@ public class ObsidianSyncService {
     private final TeamSpaceService teamSpaceService;
     private final OmiAiGateway aiGateway;
     private final QdrantVectorClient qdrantClient;
+    private final DeviceService deviceService;
     private final OmiProperties properties;
 
     public ObsidianSyncService(
@@ -46,11 +48,13 @@ public class ObsidianSyncService {
             TeamSpaceService teamSpaceService,
             OmiAiGateway aiGateway,
             QdrantVectorClient qdrantClient,
+            DeviceService deviceService,
             OmiProperties properties) {
         this.memoryRepository = memoryRepository;
         this.teamSpaceService = teamSpaceService;
         this.aiGateway = aiGateway;
         this.qdrantClient = qdrantClient;
+        this.deviceService = deviceService;
         this.properties = properties;
     }
 
@@ -67,8 +71,13 @@ public class ObsidianSyncService {
             return Optional.empty();
         }
         MemoryModels.ConversationDetail detail = detailOpt.get();
+        Optional<DeviceService.DeviceProfile> device =
+                deviceService.findDevice(detail.conversation().userId(), detail.conversation().deviceId());
         String fileName = ObsidianMarkdownCodec.safeFilename(conversationId, detail.conversation().title());
-        String markdown = ObsidianMarkdownCodec.toMarkdown(detail);
+        String markdown = ObsidianMarkdownCodec.toMarkdown(
+                detail,
+                device.map(DeviceService.DeviceProfile::displayName).orElse(null),
+                device.map(DeviceService.DeviceProfile::tags).orElse(List.of()));
         try {
             Path userDir = Path.of(vaultDir).resolve("u" + userId).normalize();
             Files.createDirectories(userDir);
@@ -90,17 +99,27 @@ public class ObsidianSyncService {
     public ExportedMarkdown exportSingle(long userId, long conversationId) {
         MemoryModels.ConversationDetail detail = teamSpaceService.findReadableConversation(userId, conversationId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Conversation not found"));
-        String md = ObsidianMarkdownCodec.toMarkdown(detail);
+        Optional<DeviceService.DeviceProfile> device =
+                deviceService.findDevice(detail.conversation().userId(), detail.conversation().deviceId());
+        String md = ObsidianMarkdownCodec.toMarkdown(
+                detail,
+                device.map(DeviceService.DeviceProfile::displayName).orElse(null),
+                device.map(DeviceService.DeviceProfile::tags).orElse(List.of()));
         String filename = ObsidianMarkdownCodec.safeFilename(conversationId, detail.conversation().title());
         return new ExportedMarkdown(filename, md);
     }
 
     public byte[] exportVaultZip(long userId, Long spaceId) throws IOException {
+        return exportVaultZip(userId, spaceId, null);
+    }
+
+    public byte[] exportVaultZip(long userId, Long spaceId, String deviceId) throws IOException {
         if (spaceId != null) {
             teamSpaceService.requireRead(userId, spaceId);
         }
         List<MemoryModels.ConversationSummary> summaries =
-                memoryRepository.listConversationsFiltered(userId, spaceId, null, null, null, 100, 0);
+                memoryRepository.listConversationsFiltered(userId, spaceId, null, deviceId, null, 100, 0);
+        Map<String, DeviceService.DeviceProfile> devices = deviceService.indexByUid(userId);
 
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
@@ -111,13 +130,22 @@ public class ObsidianSyncService {
                 if (detail == null) {
                     continue;
                 }
+                DeviceService.DeviceProfile profile =
+                        summary.deviceId() == null ? null : devices.get(summary.deviceId());
                 String fileName = ObsidianMarkdownCodec.safeFilename(summary.id(), summary.title());
-                String content = ObsidianMarkdownCodec.toMarkdown(detail);
+                String content = ObsidianMarkdownCodec.toMarkdown(
+                        detail,
+                        profile == null ? null : profile.displayName(),
+                        profile == null ? List.of() : profile.tags());
                 zip.putNextEntry(new ZipEntry("Omi-Vault/" + fileName));
                 zip.write(content.getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
                 index.append("- [[").append(fileName.replace(".md", "")).append("]] — ")
-                        .append(summary.title()).append('\n');
+                        .append(summary.title());
+                if (profile != null && profile.customName() != null) {
+                    index.append(" (`").append(profile.customName()).append("`)");
+                }
+                index.append('\n');
             }
             zip.putNextEntry(new ZipEntry("Omi-Vault/Index.md"));
             zip.write(index.toString().getBytes(StandardCharsets.UTF_8));

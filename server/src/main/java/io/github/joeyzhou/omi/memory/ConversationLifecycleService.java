@@ -1,23 +1,31 @@
 package io.github.joeyzhou.omi.memory;
 
 import io.github.joeyzhou.omi.audio.AudioStorageService;
+import io.github.joeyzhou.omi.sink.MemorySinkDispatcher;
 import io.github.joeyzhou.omi.space.TeamSpaceService;
 import io.github.joeyzhou.omi.webhook.WebhookCardFormatter;
 import io.github.joeyzhou.omi.webhook.WebhookDeliveryService;
+import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * Orchestrates conversation finalization (WAV persistence, MySQL write, LLM summary/action extraction,
- * Qdrant vector indexing) and cross-session semantic RAG queries.
+ * Orchestrates finish-first conversation finalization (immediate DB insert and streaming summary/action
+ * extraction ahead of async WAV persistence, Qdrant indexing, Memory Sinks, and outbound webhooks)
+ * plus cross-session semantic RAG queries.
  */
 @Service
 public class ConversationLifecycleService {
@@ -30,6 +38,25 @@ public class ConversationLifecycleService {
     private final QdrantVectorClient qdrantClient;
     private final TeamSpaceService teamSpaceService;
     private final WebhookDeliveryService webhookDeliveryService;
+    private final SummaryStreamHub summaryStreamHub;
+    private final MemorySinkDispatcher memorySinkDispatcher;
+    private final Executor postProcessExecutor;
+    private final ExecutorService managedExecutor;
+
+    @Autowired
+    public ConversationLifecycleService(
+            MemoryRepository memoryRepository,
+            AudioStorageService audioStorageService,
+            OmiAiGateway aiGateway,
+            QdrantVectorClient qdrantClient,
+            TeamSpaceService teamSpaceService,
+            WebhookDeliveryService webhookDeliveryService,
+            SummaryStreamHub summaryStreamHub,
+            MemorySinkDispatcher memorySinkDispatcher) {
+        this(memoryRepository, audioStorageService, aiGateway, qdrantClient, teamSpaceService,
+                webhookDeliveryService, summaryStreamHub, memorySinkDispatcher,
+                Executors.newVirtualThreadPerTaskExecutor(), true);
+    }
 
     public ConversationLifecycleService(
             MemoryRepository memoryRepository,
@@ -37,13 +64,21 @@ public class ConversationLifecycleService {
             OmiAiGateway aiGateway,
             QdrantVectorClient qdrantClient,
             TeamSpaceService teamSpaceService,
-            WebhookDeliveryService webhookDeliveryService) {
+            WebhookDeliveryService webhookDeliveryService,
+            SummaryStreamHub summaryStreamHub,
+            MemorySinkDispatcher memorySinkDispatcher,
+            Executor postProcessExecutor,
+            boolean manageExecutor) {
         this.memoryRepository = memoryRepository;
         this.audioStorageService = audioStorageService;
         this.aiGateway = aiGateway;
         this.qdrantClient = qdrantClient;
         this.teamSpaceService = teamSpaceService;
         this.webhookDeliveryService = webhookDeliveryService;
+        this.summaryStreamHub = summaryStreamHub;
+        this.memorySinkDispatcher = memorySinkDispatcher;
+        this.postProcessExecutor = postProcessExecutor;
+        this.managedExecutor = (manageExecutor && postProcessExecutor instanceof ExecutorService es) ? es : null;
     }
 
     public long finalizeConversation(
@@ -68,21 +103,53 @@ public class ConversationLifecycleService {
             long durationMs,
             byte[] fullPcm16kMono,
             List<MemoryModels.DraftSegment> segments) {
+        return finalizeConversationStreaming(
+                userId, spaceId, deviceId, source, language, startedAt, durationMs, fullPcm16kMono, segments, false, null);
+    }
+
+    /**
+     * Finish-first pipeline: persists transcript and streams structured summary/action items before
+     * offloading WAV storage (when {@code deferAudioWrite} is true), Qdrant indexing, Memory Sinks,
+     * and enterprise webhooks to virtual threads.
+     */
+    public long finalizeConversationStreaming(
+            long userId,
+            Long spaceId,
+            String deviceId,
+            String source,
+            String language,
+            Instant startedAt,
+            long durationMs,
+            byte[] fullPcm16kMono,
+            List<MemoryModels.DraftSegment> segments,
+            boolean deferAudioWrite,
+            Consumer<SummaryStreamEvent> eventListener) {
         Instant now = Instant.now();
         Instant effectiveStartedAt = startedAt == null ? now : startedAt;
         // Preserve original device capture timeline for offline/backfilled recordings instead of overwriting with upload time.
         Instant effectiveEndedAt = durationMs > 0 ? effectiveStartedAt.plusMillis(durationMs) : now;
         long conversationId = memoryRepository.createConversation(
-                userId, spaceId, deviceId, source, language, "PROCESSING", effectiveStartedAt);
-
-        String audioPath = audioStorageService.saveConversationWav(userId, conversationId, fullPcm16kMono);
+                userId, spaceId, deviceId, source, language, "SUMMARIZING", effectiveStartedAt);
         List<MemoryModels.TranscriptSegment> savedSegments = memoryRepository.insertSegments(
                 conversationId, userId, segments);
+
+        Consumer<SummaryStreamEvent> emit = event -> {
+            summaryStreamHub.publish(event);
+            if (eventListener != null) {
+                eventListener.accept(event);
+            }
+        };
+        emit.accept(SummaryStreamEvent.started(conversationId));
+
+        String audioPath = deferAudioWrite
+                ? null
+                : audioStorageService.saveConversationWav(userId, conversationId, fullPcm16kMono);
 
         String fullTranscript = savedSegments.stream()
                 .map(s -> s.speakerLabel() + ": " + s.text())
                 .collect(Collectors.joining("\n"));
-        MemoryModels.ExtractionResult extraction = aiGateway.extractConversationInsights(fullTranscript, language);
+        MemoryModels.ExtractionResult extraction = aiGateway.streamConversationInsights(
+                conversationId, fullTranscript, language, emit);
 
         memoryRepository.updateConversationFinalized(
                 conversationId,
@@ -93,20 +160,45 @@ public class ConversationLifecycleService {
                 durationMs,
                 effectiveEndedAt);
         memoryRepository.insertActionItems(conversationId, userId, extraction.actionItems());
+        emit.accept(SummaryStreamEvent.done(conversationId, extraction.title()));
 
-        indexConversationVectors(userId, spaceId, conversationId, extraction, savedSegments, effectiveStartedAt.getEpochSecond());
-        webhookDeliveryService.dispatchConversationAsync(
-                userId,
-                spaceId,
-                new WebhookCardFormatter.CardPayload(
-                        conversationId,
-                        extraction.title(),
-                        extraction.summary(),
-                        deviceId == null || deviceId.isBlank() ? source : deviceId,
-                        extraction.actionItems()));
-        log.info("Finalized conversation id={} user={} spaceId={} segments={} durationMs={}",
+        // Run heavy storage, vector indexing, and external sink fan-out off the critical summary path.
+        Runnable postWork = () -> {
+            try {
+                if (deferAudioWrite) {
+                    String persistedPath = audioStorageService.saveConversationWav(userId, conversationId, fullPcm16kMono);
+                    if (persistedPath != null && !persistedPath.isBlank()) {
+                        memoryRepository.updateConversationAudioPath(conversationId, persistedPath);
+                    }
+                }
+                indexConversationVectors(
+                        userId, spaceId, conversationId, extraction, savedSegments, effectiveStartedAt.getEpochSecond());
+                memorySinkDispatcher.dispatchConversationAsync(userId, spaceId, conversationId);
+                webhookDeliveryService.dispatchConversationAsync(
+                        userId,
+                        spaceId,
+                        new WebhookCardFormatter.CardPayload(
+                                conversationId,
+                                extraction.title(),
+                                extraction.summary(),
+                                deviceId == null || deviceId.isBlank() ? source : deviceId,
+                                extraction.actionItems()));
+            } catch (RuntimeException ex) {
+                log.error("Post-summary background work failed for conversation {}", conversationId, ex);
+            }
+        };
+        postProcessExecutor.execute(postWork);
+
+        log.info("Finalized conversation (finish-first) id={} user={} spaceId={} segments={} durationMs={}",
                 conversationId, userId, spaceId, savedSegments.size(), durationMs);
         return conversationId;
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        if (managedExecutor != null) {
+            managedExecutor.shutdown();
+        }
     }
 
     public List<MemoryModels.ConversationSummary> listConversations(long userId, int limit, int offset) {
@@ -211,6 +303,7 @@ public class ConversationLifecycleService {
                 savedSegments,
                 effectiveStart.getEpochSecond());
 
+        memorySinkDispatcher.dispatchConversationAsync(userId, null, conversationId);
         webhookDeliveryService.dispatchConversationAsync(
                 userId,
                 null,
